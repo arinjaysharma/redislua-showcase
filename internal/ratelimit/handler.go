@@ -256,6 +256,8 @@ func TokenBucketPingHandler(rdb *redis.Client) http.HandlerFunc {
 				remaining = float64(rem)
 			} else if remF, ok := res[1].(float64); ok {
 				remaining = remF
+			} else if remS, ok := res[1].(string); ok {
+				fmt.Sscanf(remS, "%f", &remaining)
 			}
 		}
 

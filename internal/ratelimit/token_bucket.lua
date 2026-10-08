@@ -30,9 +30,9 @@ if tokens >= requested then
     tokens = tokens - requested
     redis.call('HMSET', key, 'tokens', tokens, 'last_us', last_us)
     redis.call('PEXPIRE', key, 10000)
-    return {1, math.floor(tokens)}
+    return {1, tostring(string.format("%.2f", tokens))}
 else
     redis.call('HMSET', key, 'tokens', tokens, 'last_us', last_us)
     redis.call('PEXPIRE', key, 10000)
-    return {0, math.floor(tokens)}
+    return {0, tostring(string.format("%.2f", tokens))}
 end

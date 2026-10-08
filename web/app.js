@@ -224,9 +224,7 @@ const RL = {
     }
   },
 
-  async sendOne() {
-    const btn = document.getElementById('btn-sw-send');
-    if (btn) btn.disabled = true;
+  async fireSlidingRequest(reqNum) {
     const start = performance.now();
     try {
       const res = await fetch('/api/ping');
@@ -235,24 +233,32 @@ const RL = {
       this.updateTelemetry('GET', '/api/ping', res.status, latency, res.headers);
 
       if (res.status === 429) {
-        logLine('rl-log', `<span class="text-red-400 font-bold">429 TOO MANY REQUESTS</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+        logLine('rl-log', `<span class="text-red-400 font-bold">429 TOO MANY REQUESTS</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — Call #${reqNum}: ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       } else {
-        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — Allowed (${data.remaining} remaining, window reset in ${data.reset_in_seconds}s) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — Call #${reqNum}: Allowed (${data.remaining} remaining, resets in ${data.reset_in_seconds}s) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       }
-      await this.fetchSlidingStatus();
+      return data;
     } catch (e) {
-      logLine('rl-log', `<span class="text-red-500">Error: ${e.message}</span>`);
+      logLine('rl-log', `<span class="text-red-500">Call #${reqNum} Error: ${e.message}</span>`);
+    }
+  },
+
+  async sendOne() {
+    const btn = document.getElementById('btn-sw-send');
+    if (btn) btn.disabled = true;
+    try {
+      await this.fireSlidingRequest(1);
+      await this.fetchSlidingStatus();
     } finally {
       if (btn) btn.disabled = false;
     }
   },
 
   async spam() {
-    logLine('rl-log', `<span class="text-yellow-400 font-semibold">⚡ SPAM INITIATED</span> — Sending 10 rapid calls to sliding-window limiter...`);
-    for (let i = 0; i < 10; i++) {
-      await this.sendOne();
-      await new Promise(r => setTimeout(r, 60));
-    }
+    logLine('rl-log', `<span class="text-yellow-400 font-semibold">⚡ PARALLEL SPAM INITIATED</span> — Firing 12 concurrent requests to exceed sliding window limit (10)...`);
+    const tasks = Array.from({ length: 12 }, (_, i) => this.fireSlidingRequest(i + 1));
+    await Promise.all(tasks);
+    await this.fetchSlidingStatus();
   },
 
   async reset() {
@@ -353,9 +359,7 @@ const RL = {
     }
   },
 
-  async sendTokenBucketOne() {
-    const btn = document.getElementById('btn-tb-send');
-    if (btn) btn.disabled = true;
+  async fireTokenBucketRequest(reqNum) {
     const start = performance.now();
     try {
       const res = await fetch('/api/ratelimit/token-bucket/ping');
@@ -368,32 +372,38 @@ const RL = {
       this.renderBucketState();
 
       if (res.status === 429) {
-        logLine('rl-log', `<span class="text-red-400 font-bold">429 BUCKET EMPTY</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+        logLine('rl-log', `<span class="text-red-400 font-bold">429 BUCKET EMPTY</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — Call #${reqNum}: ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       } else {
-        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — 1 Token Consumed (${data.remaining.toFixed(1)} tokens left) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — Call #${reqNum}: 1 Token Consumed (${data.remaining.toFixed(1)} left) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       }
-      await this.fetchTokenBucketStatus();
+      return data;
     } catch (e) {
-      logLine('rl-log', `<span class="text-red-500">Token Bucket Error: ${e.message}</span>`);
+      logLine('rl-log', `<span class="text-red-500">Call #${reqNum} Error: ${e.message}</span>`);
+    }
+  },
+
+  async sendTokenBucketOne() {
+    const btn = document.getElementById('btn-tb-send');
+    if (btn) btn.disabled = true;
+    try {
+      await this.fireTokenBucketRequest(1);
     } finally {
       if (btn) btn.disabled = false;
     }
   },
 
-  async burstTokenBucket(count) {
-    logLine('rl-log', `<span class="text-amber-400 font-semibold">💥 BURST INITIATED</span> — Firing ${count} rapid calls to test burst tolerance...`);
-    for (let i = 0; i < count; i++) {
-      await this.sendTokenBucketOne();
-      await new Promise(r => setTimeout(r, 40));
-    }
+  async burstTokenBucket(count = 5) {
+    logLine('rl-log', `<span class="text-amber-400 font-semibold">💥 BURST INITIATED</span> — Firing ${count} parallel requests simultaneously...`);
+    const tasks = Array.from({ length: count }, (_, i) => this.fireTokenBucketRequest(i + 1));
+    await Promise.all(tasks);
+    await this.fetchTokenBucketStatus();
   },
 
-  async spamTokenBucket(count) {
-    logLine('rl-log', `<span class="text-orange-400 font-semibold">🌊 SPAM INITIATED</span> — Firing ${count} calls to deplete token bucket & test 429 recovery...`);
-    for (let i = 0; i < count; i++) {
-      await this.sendTokenBucketOne();
-      await new Promise(r => setTimeout(r, 40));
-    }
+  async spamTokenBucket(count = 15) {
+    logLine('rl-log', `<span class="text-orange-400 font-semibold">🌊 SPAM INITIATED</span> — Firing ${count} parallel requests simultaneously to exceed 10-token capacity...`);
+    const tasks = Array.from({ length: count }, (_, i) => this.fireTokenBucketRequest(i + 1));
+    await Promise.all(tasks);
+    await this.fetchTokenBucketStatus();
   },
 
   async resetTokenBucket() {
