@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -27,8 +28,10 @@ var script = redis.NewScript(scriptSrc)
 var tokenBucketScript = redis.NewScript(tokenBucketSrc)
 
 const (
-	WindowMs = 60 * 1000
-	Limit    = 10
+	WindowMs          = 60 * 1000
+	Limit             = 10
+	TBRateDefault     = 2.0 // 2 tokens per second
+	TBCapacityDefault = 10  // max 10 burst capacity
 )
 
 type Response struct {
@@ -37,6 +40,26 @@ type Response struct {
 	ResetAt        int64  `json:"reset_at"`
 	ResetInSeconds int64  `json:"reset_in_seconds"`
 	Message        string `json:"message"`
+	Key            string `json:"key,omitempty"`
+	KeyType        string `json:"key_type,omitempty"`
+	Limit          int    `json:"limit,omitempty"`
+	TTLMs          int64  `json:"ttl_ms,omitempty"`
+	Algorithm      string `json:"algorithm,omitempty"`
+}
+
+type TokenBucketResponse struct {
+	Allowed        bool    `json:"allowed"`
+	Remaining      float64 `json:"remaining"`
+	Capacity       int     `json:"capacity"`
+	Rate           float64 `json:"rate"`
+	ResetInSeconds int64   `json:"reset_in_seconds"`
+	Key            string  `json:"key"`
+	KeyType        string  `json:"key_type"`
+	TTLMs          int64   `json:"ttl_ms"`
+	LastUs         int64   `json:"last_us"`
+	ElapsedMs      float64 `json:"elapsed_ms"`
+	Algorithm      string  `json:"algorithm"`
+	Message        string  `json:"message"`
 }
 
 func uid() string {
@@ -97,10 +120,17 @@ func PingHandler(rdb *redis.Client) http.HandlerFunc {
 			resetIn = 0
 		}
 
+		ttl, _ := rdb.PTTL(r.Context(), key).Result()
+		ttlMs := ttl.Milliseconds()
+		if ttlMs < 0 {
+			ttlMs = 0
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-RateLimit-Limit", fmt.Sprintf("%d", Limit))
 		w.Header().Set("X-RateLimit-Remaining", fmt.Sprintf("%d", remaining))
 		w.Header().Set("X-RateLimit-Reset", fmt.Sprintf("%d", resetAt))
+		w.Header().Set("X-RateLimit-Algorithm", "sliding_window")
 
 		msg := "Request allowed"
 		if !allowed {
@@ -114,8 +144,19 @@ func PingHandler(rdb *redis.Client) http.HandlerFunc {
 			ResetAt:        resetAt,
 			ResetInSeconds: resetIn,
 			Message:        msg,
+			Key:            key,
+			KeyType:        "ZSET",
+			Limit:          Limit,
+			TTLMs:          ttlMs,
+			Algorithm:      "sliding_window",
 		})
 	}
+}
+
+type ZItem struct {
+	Member string  `json:"member"`
+	Score  float64 `json:"score"`
+	AgeSec float64 `json:"age_sec"`
 }
 
 func StatusHandler(rdb *redis.Client) http.HandlerFunc {
@@ -131,14 +172,39 @@ func StatusHandler(rdb *redis.Client) http.HandlerFunc {
 			remaining = 0
 		}
 
+		ttl, _ := rdb.PTTL(r.Context(), key).Result()
+		ttlMs := ttl.Milliseconds()
+		if ttlMs < 0 {
+			ttlMs = 0
+		}
+
+		itemsRes, _ := rdb.ZRevRangeWithScores(r.Context(), key, 0, 19).Result()
+		items := make([]ZItem, 0, len(itemsRes))
+		for _, it := range itemsRes {
+			ageSec := float64(now-int64(it.Score)) / 1000.0
+			if ageSec < 0 {
+				ageSec = 0
+			}
+			items = append(items, ZItem{
+				Member: fmt.Sprint(it.Member),
+				Score:  it.Score,
+				AgeSec: math.Round(ageSec*10) / 10,
+			})
+		}
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
+			"key":              key,
+			"key_type":         "ZSET",
 			"limit":            Limit,
 			"used":             count,
 			"remaining":        remaining,
 			"reset_at":         now + WindowMs,
 			"reset_in_seconds": WindowMs / 1000,
 			"window_ms":        WindowMs,
+			"ttl_ms":           ttlMs,
+			"items":            items,
+			"algorithm":        "sliding_window",
 		})
 	}
 }
@@ -150,6 +216,7 @@ func ResetHandler(rdb *redis.Client) http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{
+			"key":              key,
 			"limit":            Limit,
 			"used":             0,
 			"remaining":        Limit,
@@ -157,6 +224,147 @@ func ResetHandler(rdb *redis.Client) http.HandlerFunc {
 			"reset_in_seconds": WindowMs / 1000,
 			"window_ms":        WindowMs,
 			"message":          "Rate limit reset successfully",
+		})
+	}
+}
+
+func TokenBucketPingHandler(rdb *redis.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := "ratelimit:tb:" + clientIP(r)
+		nowUs := time.Now().UnixMicro()
+
+		rate := TBRateDefault
+		capacity := TBCapacityDefault
+
+		res, err := tokenBucketScript.Run(r.Context(), rdb, []string{key},
+			rate, capacity, nowUs, 1).Slice()
+		if err != nil {
+			log.Printf("token_bucket script error: %v", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(fmt.Sprintf(`{"error":"%v"}`, err)))
+			return
+		}
+
+		var allowed bool
+		var remaining float64
+		if len(res) >= 2 {
+			if code, ok := res[0].(int64); ok {
+				allowed = code == 1
+			}
+			if rem, ok := res[1].(int64); ok {
+				remaining = float64(rem)
+			} else if remF, ok := res[1].(float64); ok {
+				remaining = remF
+			}
+		}
+
+		ttl, _ := rdb.PTTL(r.Context(), key).Result()
+		ttlMs := ttl.Milliseconds()
+		if ttlMs < 0 {
+			ttlMs = 0
+		}
+
+		var resetInSec int64
+		if !allowed && rate > 0 {
+			needed := 1.0 - remaining
+			if needed > 0 {
+				resetInSec = int64(math.Ceil(needed / rate))
+			}
+			if resetInSec <= 0 {
+				resetInSec = 1
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprintf("%d", capacity))
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprintf("%.0f", remaining))
+		w.Header().Set("X-RateLimit-Algorithm", "token_bucket")
+
+		msg := "Request allowed"
+		if !allowed {
+			msg = fmt.Sprintf("Token bucket empty. Retry in %ds", resetInSec)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+
+		json.NewEncoder(w).Encode(TokenBucketResponse{
+			Allowed:        allowed,
+			Remaining:      remaining,
+			Capacity:       capacity,
+			Rate:           rate,
+			ResetInSeconds: resetInSec,
+			Key:            key,
+			KeyType:        "HASH",
+			TTLMs:          ttlMs,
+			LastUs:         nowUs,
+			Algorithm:      "token_bucket",
+			Message:        msg,
+		})
+	}
+}
+
+func TokenBucketStatusHandler(rdb *redis.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := "ratelimit:tb:" + clientIP(r)
+		nowUs := time.Now().UnixMicro()
+
+		rate := TBRateDefault
+		capacity := TBCapacityDefault
+
+		vals, err := rdb.HMGet(r.Context(), key, "tokens", "last_us").Result()
+		ttl, _ := rdb.PTTL(r.Context(), key).Result()
+		ttlMs := ttl.Milliseconds()
+		if ttlMs < 0 {
+			ttlMs = 0
+		}
+
+		var tokens float64 = float64(capacity)
+		var lastUs int64 = nowUs
+		var elapsedMs float64 = 0
+
+		if err == nil && len(vals) == 2 && vals[0] != nil && vals[1] != nil {
+			var parsedTokens float64
+			var parsedLastUs int64
+			fmt.Sscanf(fmt.Sprint(vals[0]), "%f", &parsedTokens)
+			fmt.Sscanf(fmt.Sprint(vals[1]), "%d", &parsedLastUs)
+			lastUs = parsedLastUs
+
+			if nowUs > lastUs {
+				elapsedSec := float64(nowUs-lastUs) / 1000000.0
+				elapsedMs = elapsedSec * 1000.0
+				tokens = math.Min(float64(capacity), parsedTokens+elapsedSec*rate)
+			} else {
+				tokens = parsedTokens
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"key":             key,
+			"key_type":        "HASH",
+			"capacity":        capacity,
+			"tokens":          math.Round(tokens*100) / 100,
+			"rate_per_second": rate,
+			"ttl_ms":          ttlMs,
+			"last_us":         lastUs,
+			"elapsed_ms":      math.Round(elapsedMs),
+			"algorithm":       "token_bucket",
+		})
+	}
+}
+
+func TokenBucketResetHandler(rdb *redis.Client) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := "ratelimit:tb:" + clientIP(r)
+		rdb.Del(r.Context(), key)
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"key":             key,
+			"capacity":        TBCapacityDefault,
+			"tokens":          float64(TBCapacityDefault),
+			"rate_per_second": TBRateDefault,
+			"message":         "Token bucket reset successfully",
 		})
 	}
 }

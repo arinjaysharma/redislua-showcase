@@ -1,5 +1,7 @@
+let currentRateLimitEndpoint = '/api/ping';
+
 function copyApiUrl() {
-  const url = window.location.origin + '/api/ping';
+  const url = window.location.origin + currentRateLimitEndpoint;
   navigator.clipboard.writeText(url).then(() => {
     const textSpan = document.getElementById('copy-text');
     const iconSpan = document.getElementById('copy-icon');
@@ -17,7 +19,7 @@ function copyApiUrl() {
 function updateBannerUrl() {
   const elem = document.getElementById('api-url-display');
   if (elem) {
-    elem.textContent = window.location.origin + '/api/ping';
+    elem.textContent = window.location.origin + currentRateLimitEndpoint;
   }
 }
 
@@ -32,55 +34,378 @@ function switchTab(name) {
 }
 
 // ═══════════════ HELPERS ═══════════════
+let logEntryCount = 0;
 function logLine(containerId, html) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const d = document.createElement('div');
-  d.innerHTML = `<span class="text-gray-600">[${new Date().toLocaleTimeString()}]</span> ${html}`;
+  d.className = 'py-0.5 border-b border-gray-900/50 flex items-start gap-2';
+  d.innerHTML = `<span class="text-gray-600 shrink-0 select-none">[${new Date().toLocaleTimeString()}]</span> <div class="flex-1">${html}</div>`;
   container.prepend(d);
+  logEntryCount++;
+  const countBadge = document.getElementById('log-count');
+  if (countBadge) countBadge.textContent = `${logEntryCount} logs`;
 }
 
 // ═══════════════ RATE LIMITER ═══════════════
 const RL = {
-  updateUI(data) {
-    const used = data.limit - (data.remaining !== undefined ? data.remaining : 0);
-    const pct = Math.min(100, Math.max(0, (used / data.limit) * 100));
-    document.getElementById('rl-used').textContent = used;
+  currentSubTab: 'sliding',
+  tbState: { tokens: 10, capacity: 10, rate: 2.0, lastUs: Date.now() * 1000 },
+  tbInterval: null,
+
+  init() {
+    this.startLocalRefillAnimation();
+    this.fetchSlidingStatus();
+    this.fetchTokenBucketStatus();
+  },
+
+  switchSubTab(tab) {
+    this.currentSubTab = tab;
+    // Update subtab buttons
+    ['sliding', 'bucket', 'benchmark', 'compare'].forEach(t => {
+      const btn = document.getElementById('btn-sub-' + t);
+      const panel = document.getElementById('subpanel-' + t);
+      if (btn) {
+        if (t === tab) {
+          btn.className = 'subtab-btn subtab-active';
+        } else {
+          btn.className = 'subtab-btn';
+        }
+      }
+      if (panel) {
+        if (t === tab) panel.classList.remove('hidden');
+        else panel.classList.add('hidden');
+      }
+    });
+
+    // Update banner URL
+    if (tab === 'sliding') {
+      currentRateLimitEndpoint = '/api/ping';
+      this.switchScriptTab('sliding');
+      this.fetchSlidingStatus();
+    } else if (tab === 'bucket') {
+      currentRateLimitEndpoint = '/api/ratelimit/token-bucket/ping';
+      this.switchScriptTab('bucket');
+      this.fetchTokenBucketStatus();
+    } else if (tab === 'benchmark') {
+      currentRateLimitEndpoint = '/api/ratelimit/benchmark';
+      this.switchScriptTab('bucket');
+    }
+    updateBannerUrl();
+  },
+
+  switchScriptTab(type) {
+    const btnSliding = document.getElementById('btn-script-sliding');
+    const btnBucket = document.getElementById('btn-script-bucket');
+    const viewSliding = document.getElementById('code-view-sliding');
+    const viewBucket = document.getElementById('code-view-bucket');
+
+    if (type === 'sliding') {
+      if (btnSliding) btnSliding.className = 'px-2 py-0.5 rounded text-[11px] bg-gray-800 text-white font-semibold';
+      if (btnBucket) btnBucket.className = 'px-2 py-0.5 rounded text-[11px] text-gray-400 hover:text-white';
+      if (viewSliding) viewSliding.classList.remove('hidden');
+      if (viewBucket) viewBucket.classList.add('hidden');
+    } else {
+      if (btnBucket) btnBucket.className = 'px-2 py-0.5 rounded text-[11px] bg-gray-800 text-white font-semibold';
+      if (btnSliding) btnSliding.className = 'px-2 py-0.5 rounded text-[11px] text-gray-400 hover:text-white';
+      if (viewBucket) viewBucket.classList.remove('hidden');
+      if (viewSliding) viewSliding.classList.add('hidden');
+    }
+  },
+
+  updateTelemetry(method, url, status, latencyMs, headers) {
+    const statusBadge = document.getElementById('http-status-badge');
+    if (statusBadge) {
+      if (status === 200) {
+        statusBadge.textContent = '200 OK';
+        statusBadge.className = 'px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800';
+      } else if (status === 429) {
+        statusBadge.textContent = '429 TOO MANY REQUESTS';
+        statusBadge.className = 'px-2 py-0.5 rounded text-[11px] font-bold bg-red-950 text-red-400 border border-red-800';
+      } else {
+        statusBadge.textContent = `${status} ERROR`;
+        statusBadge.className = 'px-2 py-0.5 rounded text-[11px] font-bold bg-gray-800 text-yellow-400';
+      }
+    }
+
+    const latElem = document.getElementById('http-latency');
+    if (latElem) latElem.textContent = `${latencyMs} ms`;
+
+    const epElem = document.getElementById('http-endpoint');
+    if (epElem) epElem.textContent = `${method} ${url}`;
+
+    if (headers) {
+      const limit = headers.get('X-RateLimit-Limit');
+      const rem = headers.get('X-RateLimit-Remaining');
+      const reset = headers.get('X-RateLimit-Reset');
+      const algo = headers.get('X-RateLimit-Algorithm');
+
+      if (limit) document.getElementById('hdr-limit').textContent = limit;
+      if (rem) document.getElementById('hdr-remaining').textContent = rem;
+      if (reset) document.getElementById('hdr-reset').textContent = reset;
+      if (algo) document.getElementById('hdr-algo').textContent = algo;
+    }
+  },
+
+  // ── SLIDING WINDOW LOG METHODS ──
+  updateSlidingUI(data) {
+    const limit = data.limit || 10;
+    const remaining = data.remaining !== undefined ? data.remaining : 10;
+    const used = data.used !== undefined ? data.used : (limit - remaining);
+    const pct = Math.min(100, Math.max(0, (used / limit) * 100));
+
+    const usedElem = document.getElementById('rl-used');
+    if (usedElem) usedElem.textContent = used;
+
     const bar = document.getElementById('rl-bar');
-    bar.style.width = pct + '%';
-    bar.className = 'h-3 rounded-full transition-all duration-500 ' +
-      (pct > 80 ? 'bg-red-500' : pct > 50 ? 'bg-amber-500' : 'bg-emerald-500');
+    if (bar) {
+      bar.style.width = pct + '%';
+      bar.className = 'h-3 rounded-full transition-all duration-300 ' +
+        (pct >= 100 ? 'bg-red-500' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500');
+    }
 
     const badge = document.getElementById('rl-status-badge');
-    if (data.remaining === 0) {
-      badge.textContent = '⛔ BLOCKED';
-      badge.className = 'px-2 py-0.5 rounded-full text-xs bg-red-950 text-red-400 border border-red-800';
-    } else {
-      badge.textContent = `${data.remaining} remaining`;
-      badge.className = 'px-2 py-0.5 rounded-full text-xs bg-emerald-950 text-emerald-400 border border-emerald-800';
+    if (badge) {
+      if (remaining === 0) {
+        badge.textContent = '⛔ 429 BLOCKED';
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-950 text-red-400 border border-red-800';
+      } else {
+        badge.textContent = `${remaining} remaining`;
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800';
+      }
     }
-    document.getElementById('rl-reset').textContent = data.reset_in_seconds || 60;
+
+    const resetElem = document.getElementById('rl-reset');
+    if (resetElem) resetElem.textContent = data.reset_in_seconds || 60;
+
+    // Under-the-hood Redis inspector
+    if (data.key) {
+      const keyElem = document.getElementById('sw-redis-key');
+      if (keyElem) {
+        keyElem.textContent = data.key;
+        keyElem.title = data.key;
+      }
+    }
+    const cardElem = document.getElementById('sw-redis-card');
+    if (cardElem) cardElem.textContent = `${used} / ${limit}`;
+
+    const ttlElem = document.getElementById('sw-redis-ttl');
+    if (ttlElem && data.ttl_ms !== undefined) {
+      ttlElem.textContent = `Key TTL: ${(data.ttl_ms / 1000).toFixed(1)}s`;
+    }
+
+    // Render stored items timeline
+    const itemsContainer = document.getElementById('sw-items-list');
+    if (itemsContainer) {
+      if (data.items && data.items.length > 0) {
+        itemsContainer.innerHTML = data.items.map(it => `
+          <div class="timeline-pill">
+            <span class="flex items-center gap-1.5 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
+              <span class="text-gray-300">req_${it.member.slice(0, 6)}</span>
+            </span>
+            <span class="text-blue-300 font-semibold">${it.age_sec.toFixed(1)}s ago</span>
+            <span class="text-gray-500 text-[10px]">score: ${Math.round(it.score)}</span>
+          </div>
+        `).join('');
+      } else {
+        itemsContainer.innerHTML = `<div class="text-xs text-gray-600 italic py-2 text-center">No active requests logged in the current window. Click "Send Request" to record calls.</div>`;
+      }
+    }
+  },
+
+  async fetchSlidingStatus() {
+    try {
+      const res = await fetch('/api/ratelimit/status');
+      const data = await res.json();
+      this.updateSlidingUI(data);
+    } catch (e) {
+      console.error('Failed to fetch sliding status', e);
+    }
   },
 
   async sendOne() {
+    const btn = document.getElementById('btn-sw-send');
+    if (btn) btn.disabled = true;
+    const start = performance.now();
     try {
       const res = await fetch('/api/ping');
+      const latency = Math.round(performance.now() - start);
       const data = await res.json();
+      this.updateTelemetry('GET', '/api/ping', res.status, latency, res.headers);
+
       if (res.status === 429) {
-        logLine('rl-log', `<span class="text-red-400 font-bold">429 BLOCKED</span> — ${data.message}`);
+        logLine('rl-log', `<span class="text-red-400 font-bold">429 TOO MANY REQUESTS</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       } else {
-        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> — allowed (${data.remaining} remaining)`);
+        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — Allowed (${data.remaining} remaining, window reset in ${data.reset_in_seconds}s) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
       }
-      this.updateUI({ limit: 10, remaining: data.remaining, reset_in_seconds: data.reset_in_seconds });
+      await this.fetchSlidingStatus();
     } catch (e) {
       logLine('rl-log', `<span class="text-red-500">Error: ${e.message}</span>`);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
 
   async spam() {
-    for (let i = 0; i < 20; i++) {
-      this.sendOne();
+    logLine('rl-log', `<span class="text-yellow-400 font-semibold">⚡ SPAM INITIATED</span> — Sending 10 rapid calls to sliding-window limiter...`);
+    for (let i = 0; i < 10; i++) {
+      await this.sendOne();
       await new Promise(r => setTimeout(r, 60));
+    }
+  },
+
+  async reset() {
+    try {
+      const res = await fetch('/api/ratelimit/reset', { method: 'DELETE' });
+      const data = await res.json();
+      await this.fetchSlidingStatus();
+      logLine('rl-log', `<span class="text-blue-400 font-bold">RESET</span> <span class="text-xs text-gray-500 font-mono">[ZSET]</span> — Sorted-set key cleared. 10 requests available.`);
+    } catch (e) {
+      logLine('rl-log', `<span class="text-red-500">Reset error: ${e.message}</span>`);
+    }
+  },
+
+  // ── TOKEN BUCKET METHODS ──
+  startLocalRefillAnimation() {
+    if (this.tbInterval) clearInterval(this.tbInterval);
+    this.tbInterval = setInterval(() => {
+      if (this.tbState.tokens < this.tbState.capacity) {
+        const nowUs = Date.now() * 1000;
+        const elapsedSec = (nowUs - this.tbState.lastUs) / 1000000.0;
+        this.tbState.tokens = Math.min(this.tbState.capacity, this.tbState.tokens + elapsedSec * this.tbState.rate);
+        this.tbState.lastUs = nowUs;
+        this.renderBucketState();
+      }
+    }, 250);
+  },
+
+  renderBucketState() {
+    const tokens = this.tbState.tokens;
+    const capacity = this.tbState.capacity || 10;
+
+    const valElem = document.getElementById('tb-tokens-val');
+    if (valElem) valElem.textContent = tokens.toFixed(1);
+
+    const bar = document.getElementById('tb-bar');
+    if (bar) {
+      const pct = Math.min(100, Math.max(0, (tokens / capacity) * 100));
+      bar.style.width = pct + '%';
+      bar.className = 'h-3 rounded-full transition-all duration-300 ' +
+        (pct > 50 ? 'bg-amber-500' : pct > 20 ? 'bg-orange-500' : 'bg-red-500');
+    }
+
+    // Render coin visualizer (10 coins)
+    for (let i = 1; i <= 10; i++) {
+      const coin = document.getElementById(`coin-${i}`);
+      if (coin) {
+        if (i <= Math.floor(tokens)) {
+          coin.className = 'token-coin token-coin-active';
+        } else {
+          coin.className = 'token-coin token-coin-empty';
+        }
+      }
+    }
+
+    const badge = document.getElementById('tb-status-badge');
+    if (badge) {
+      if (tokens < 1.0) {
+        badge.textContent = 'EMPTY (Refilling)';
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-950 text-red-400 border border-red-800';
+      } else {
+        badge.textContent = `${Math.floor(tokens)} AVAILABLE`;
+        badge.className = 'px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800';
+      }
+    }
+
+    const tokensStateElem = document.getElementById('tb-redis-tokens');
+    if (tokensStateElem) tokensStateElem.textContent = `${tokens.toFixed(2)} / ${capacity}`;
+  },
+
+  async fetchTokenBucketStatus() {
+    try {
+      const res = await fetch('/api/ratelimit/token-bucket/status');
+      const data = await res.json();
+      this.tbState.tokens = data.tokens;
+      this.tbState.capacity = data.capacity || 10;
+      this.tbState.rate = data.rate_per_second || 2.0;
+      this.tbState.lastUs = data.last_us || (Date.now() * 1000);
+      this.renderBucketState();
+
+      if (data.key) {
+        const keyElem = document.getElementById('tb-redis-key');
+        if (keyElem) {
+          keyElem.textContent = data.key;
+          keyElem.title = data.key;
+        }
+      }
+      const ttlElem = document.getElementById('tb-redis-ttl');
+      if (ttlElem && data.ttl_ms !== undefined) {
+        ttlElem.textContent = `Key TTL: ${(data.ttl_ms / 1000).toFixed(1)}s`;
+      }
+      const lastUsElem = document.getElementById('tb-last-us');
+      if (lastUsElem) lastUsElem.textContent = data.last_us;
+
+      const elapsedElem = document.getElementById('tb-elapsed');
+      if (elapsedElem) elapsedElem.textContent = `${data.elapsed_ms || 0} ms`;
+    } catch (e) {
+      console.error('Failed to fetch token bucket status', e);
+    }
+  },
+
+  async sendTokenBucketOne() {
+    const btn = document.getElementById('btn-tb-send');
+    if (btn) btn.disabled = true;
+    const start = performance.now();
+    try {
+      const res = await fetch('/api/ratelimit/token-bucket/ping');
+      const latency = Math.round(performance.now() - start);
+      const data = await res.json();
+      this.updateTelemetry('GET', '/api/ratelimit/token-bucket/ping', res.status, latency, res.headers);
+
+      this.tbState.tokens = data.remaining;
+      this.tbState.lastUs = data.last_us;
+      this.renderBucketState();
+
+      if (res.status === 429) {
+        logLine('rl-log', `<span class="text-red-400 font-bold">429 BUCKET EMPTY</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — ${data.message} <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+      } else {
+        logLine('rl-log', `<span class="text-emerald-400 font-bold">200 OK</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — 1 Token Consumed (${data.remaining.toFixed(1)} tokens left) <span class="text-gray-500 text-[11px]">(${latency}ms)</span>`);
+      }
+      await this.fetchTokenBucketStatus();
+    } catch (e) {
+      logLine('rl-log', `<span class="text-red-500">Token Bucket Error: ${e.message}</span>`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async burstTokenBucket(count) {
+    logLine('rl-log', `<span class="text-amber-400 font-semibold">💥 BURST INITIATED</span> — Firing ${count} rapid calls to test burst tolerance...`);
+    for (let i = 0; i < count; i++) {
+      await this.sendTokenBucketOne();
+      await new Promise(r => setTimeout(r, 40));
+    }
+  },
+
+  async spamTokenBucket(count) {
+    logLine('rl-log', `<span class="text-orange-400 font-semibold">🌊 SPAM INITIATED</span> — Firing ${count} calls to deplete token bucket & test 429 recovery...`);
+    for (let i = 0; i < count; i++) {
+      await this.sendTokenBucketOne();
+      await new Promise(r => setTimeout(r, 40));
+    }
+  },
+
+  async resetTokenBucket() {
+    try {
+      const res = await fetch('/api/ratelimit/token-bucket/reset', { method: 'DELETE' });
+      const data = await res.json();
+      this.tbState.tokens = 10;
+      this.renderBucketState();
+      await this.fetchTokenBucketStatus();
+      logLine('rl-log', `<span class="text-blue-400 font-bold">RESET</span> <span class="text-xs text-amber-500 font-mono">[HASH]</span> — Token bucket replenished to 10 tokens.`);
+    } catch (e) {
+      logLine('rl-log', `<span class="text-red-500">Reset error: ${e.message}</span>`);
     }
   },
 
@@ -92,16 +417,19 @@ const RL = {
     const stats = document.getElementById('bm-stats');
 
     btn.disabled = true;
-    btn.innerHTML = `<span class="animate-spin inline-block mr-2">⚙️</span> Running 100K Benchmark...`;
+    btn.innerHTML = `<span class="animate-spin inline-block mr-2">⚙️</span> Running Benchmark...`;
     logLine('rl-log', `<span class="text-yellow-400 font-bold">🚀 BENCHMARK STARTED</span> — Firing ${total.toLocaleString()} operations with ${workers} concurrent goroutines...`);
 
+    const start = performance.now();
     try {
       const res = await fetch('/api/ratelimit/benchmark', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ total_requests: total, workers: workers, rate_limit: rateLimit })
       });
+      const latency = Math.round(performance.now() - start);
       const data = await res.json();
+      this.updateTelemetry('POST', '/api/ratelimit/benchmark', res.status, latency, res.headers);
 
       stats.classList.remove('hidden');
       document.getElementById('bm-rps').textContent = (data.rps || 0).toLocaleString() + ' ops/s';
@@ -118,16 +446,11 @@ const RL = {
     }
   },
 
-  async reset() {
+  clearLog() {
     document.getElementById('rl-log').innerHTML = '';
-    try {
-      const res = await fetch('/api/ratelimit/reset', { method: 'DELETE' });
-      const data = await res.json();
-      this.updateUI(data);
-      logLine('rl-log', `<span class="text-blue-400 font-bold">RESET</span> — Rate limit key cleared. 10 requests available.`);
-    } catch (e) {
-      logLine('rl-log', `<span class="text-red-500">Reset error: ${e.message}</span>`);
-    }
+    logEntryCount = 0;
+    const countBadge = document.getElementById('log-count');
+    if (countBadge) countBadge.textContent = '0 logs';
   }
 };
 
@@ -466,7 +789,7 @@ const Wallet = {
 // ═══════════════ INITIALIZATION ═══════════════
 window.addEventListener('DOMContentLoaded', () => {
   updateBannerUrl();
-  RL.reset();
+  RL.init();
   LB.refresh();
   LB.initSSE();
   FS.fetchStock();

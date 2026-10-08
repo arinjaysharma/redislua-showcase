@@ -1,4 +1,4 @@
-﻿@layer components {
+@layer components {
   .card {
     @apply bg-gray-900 border border-gray-800 rounded-xl p-5 shadow-lg;
   }
@@ -61,5 +61,31 @@
   }
   .lua-why {
     @apply text-xs leading-relaxed text-gray-300 bg-gray-950 border-l-2 border-redis p-3 rounded-r-lg;
+  }
+  .subtab-btn {
+    @apply px-3 py-1.5 rounded-lg text-xs font-medium transition-all text-gray-400 hover:text-white border border-transparent;
+  }
+  .subtab-active {
+    @apply bg-gray-800 text-white border-gray-700 shadow-sm font-semibold;
+  }
+  .kv-badge {
+    @apply inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono bg-gray-950 border border-gray-800 text-gray-300;
+  }
+  .timeline-pill {
+    @apply flex items-center justify-between text-[11px] font-mono px-2.5 py-1 rounded bg-gray-950 border border-gray-800/80 text-gray-300;
+  }
+  .bucket-fluid {
+    background: linear-gradient(180deg, rgba(239, 68, 68, 0.25) 0%, rgba(220, 56, 45, 0.6) 100%);
+    box-shadow: 0 0 15px rgba(220, 56, 45, 0.3) inset;
+    transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  .token-coin {
+    @apply w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold border transition-all;
+  }
+  .token-coin-active {
+    @apply bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-sm shadow-amber-500/30;
+  }
+  .token-coin-empty {
+    @apply bg-gray-900 text-gray-600 border-gray-800;
   }
 }

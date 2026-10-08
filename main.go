@@ -82,6 +82,9 @@ func main() {
 	r.Get("/api/ping", ratelimit.PingHandler(client))
 	r.Get("/api/ratelimit/status", ratelimit.StatusHandler(client))
 	r.Delete("/api/ratelimit/reset", ratelimit.ResetHandler(client))
+	r.Get("/api/ratelimit/token-bucket/ping", ratelimit.TokenBucketPingHandler(client))
+	r.Get("/api/ratelimit/token-bucket/status", ratelimit.TokenBucketStatusHandler(client))
+	r.Delete("/api/ratelimit/token-bucket/reset", ratelimit.TokenBucketResetHandler(client))
 	r.Post("/api/ratelimit/benchmark", ratelimit.BenchmarkHandler(client))
 
 	// Distributed Lock
