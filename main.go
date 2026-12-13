@@ -21,6 +21,7 @@ import (
 	"github.com/arinj/redislua-showcase/internal/flashsale"
 	"github.com/arinj/redislua-showcase/internal/leaderboard"
 	"github.com/arinj/redislua-showcase/internal/lock"
+	"github.com/arinj/redislua-showcase/internal/race"
 	"github.com/arinj/redislua-showcase/internal/ratelimit"
 	rdb "github.com/arinj/redislua-showcase/internal/redis"
 	"github.com/arinj/redislua-showcase/internal/telemetry"
@@ -116,7 +117,33 @@ func main() {
 	r.Get("/api/wallet/balance/{id}", walletSvc.BalanceHandler())
 	r.Get("/api/wallet/history/{id}", walletSvc.HistoryHandler())
 
-// ---- Metrics (registered with a real handler) ----
+	// Race demos: the same scenario with plain commands vs the Lua script
+	raceSvc := race.NewService(client)
+	for _, demo := range []string{"flashsale", "wallet", "ratelimit", "lock"} {
+		r.Post("/api/race/"+demo, raceSvc.Handler(demo))
+	}
+
+	// The exact Lua source each demo runs, so the UI never shows a stale copy
+	scripts := map[string]string{
+		"sliding-window": ratelimit.SlidingWindowSource,
+		"token-bucket":   ratelimit.TokenBucketSource,
+		"lock-release":   lock.Source,
+		"leaderboard":    leaderboard.Source,
+		"flash-sale":     flashsale.Source,
+		"wallet":         wallet.Source,
+	}
+	r.Get("/api/scripts/{name}", func(w http.ResponseWriter, req *http.Request) {
+		src, ok := scripts[chi.URLParam(req, "name")]
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Write([]byte(src))
+	})
+
+	// ---- Metrics (registered with a real handler) ----
 	r.Method(http.MethodGet, "/metrics", telemetry.Handler())
 
 

@@ -69,9 +69,11 @@ func uid() string {
 }
 
 func clientIP(r *http.Request) string {
+	// The proxy (Render) appends the real client address as the LAST entry.
+	// Earlier entries come from the client and can be forged to dodge the limit.
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+		return strings.TrimSpace(parts[len(parts)-1])
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {
@@ -399,6 +401,13 @@ func BenchmarkHandler(rdb *redis.Client) http.HandlerFunc {
 		}
 		if req.Workers <= 0 {
 			req.Workers = 150
+		}
+		// Hard caps: this endpoint is public on the demo deployment.
+		if req.TotalRequests > 100000 {
+			req.TotalRequests = 100000
+		}
+		if req.Workers > 200 {
+			req.Workers = 200
 		}
 		if req.RateLimit <= 0 {
 			req.RateLimit = 50000

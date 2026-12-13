@@ -1,936 +1,509 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RedisLua Showcase</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="/style.css" />
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            redis: { DEFAULT: '#DC382D', dark: '#b52a21', light: '#ff5a4e' },
-          },
-          fontFamily: { mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'] },
-        }
-      }
-    }
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RedisLua Showcase: race conditions and the Lua scripts that fix them</title>
+  <meta name="description" content="Interactive demos of five Redis race conditions, run with and without Lua scripts against a real Redis, with a per-client timeline of every call.">
+  <meta name="theme-color" content="#f3f5f6">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/style.css">
 </head>
-<body class="dark bg-gray-950 text-gray-100 font-mono min-h-screen">
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true"><!-- Lucide icons, ISC license -->
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <line x1="12" x2="12" y1="8" y2="12" /> <line x1="12" x2="12.01" y1="16" y2="16" /></symbol>
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="m9 12 2 2 4-4" /></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+<symbol id="i-cylinder" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3" /> <path d="M3 5v14a9 3 0 0 0 18 0V5" /></symbol>
+<symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4" /> <path d="M3.34 19a10 10 0 1 1 17.32 0" /></symbol>
+<symbol id="i-git-compare" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3" /> <circle cx="6" cy="6" r="3" /> <path d="M13 6h3a2 2 0 0 1 2 2v7" /> <path d="M11 18H8a2 2 0 0 1-2-2V9" /></symbol>
+<symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /> <path d="M9 18c-4.51 2-5-2-7-2" /></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3" /></symbol>
+<symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /> <path d="m21.854 2.147-10.94 10.939" /></symbol>
+<symbol id="i-shopping-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1" /> <circle cx="19" cy="21" r="1" /> <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" /></symbol>
+<symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2" /> <line x1="12" x2="15" y1="14" y2="11" /> <circle cx="12" cy="14" r="8" /></symbol>
+<symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M3 6h18" /> <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /> <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /> <line x1="10" x2="10" y1="11" y2="17" /> <line x1="14" x2="14" y1="11" y2="17" /></symbol>
+<symbol id="i-trophy" viewBox="0 0 24 24"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" /> <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" /> <path d="M4 22h16" /> <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" /> <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" /> <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" /></symbol>
+<symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" /> <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" /></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" /></symbol>
+</svg>
+<a class="skip-link" href="#demos">Skip to the demos</a>
 
-<!-- ═══════════════ HEADER ═══════════════ -->
-<header class="border-b border-gray-800 bg-gray-900/80 backdrop-blur sticky top-0 z-50">
-  <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-    <div class="flex items-center gap-3">
-      <div class="w-8 h-8 rounded-full bg-redis flex items-center justify-center text-white font-bold text-sm shadow-lg shadow-redis/40">R</div>
-      <div>
-        <h1 class="text-lg font-bold tracking-tight">RedisLua <span class="text-redis">Showcase</span></h1>
-        <p class="text-xs text-gray-500">Atomic operations · Go + Redis · Lua scripting</p>
-      </div>
-    </div>
-    <a href="https://github.com" target="_blank"
-       class="text-xs text-gray-400 hover:text-white border border-gray-700 hover:border-gray-500 px-3 py-1.5 rounded-lg transition-all">
-      GitHub ↗
+<header class="site-header">
+  <div class="wrap">
+    <a class="wordmark" href="#" aria-label="RedisLua Showcase, home">
+      <span class="wordmark-glyph" aria-hidden="true">{ }</span>
+      RedisLua Showcase
     </a>
+    <nav class="header-links" aria-label="Project links">
+      <a href="https://anorakobservabilitystack.grafana.net/public-dashboards/41cc2d20dad04754aa97277c92eaea04" target="_blank" rel="noopener">
+        <svg class="icon" aria-hidden="true"><use href="#i-activity"/></svg><span class="label">Live metrics</span>
+      </a>
+      <a href="https://github.com/arinjaysharma/redislua-showcase" target="_blank" rel="noopener">
+        <svg class="icon" aria-hidden="true"><use href="#i-github"/></svg><span class="label">Source</span>
+      </a>
+    </nav>
   </div>
 </header>
 
-<!-- ═══════════════ TAB NAV ═══════════════ -->
-<nav class="border-b border-gray-800 bg-gray-900/50 sticky top-[57px] z-40">
-  <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto">
-    <button onclick="switchTab('ratelimit')" id="tab-btn-ratelimit"
-            class="tab-btn active-tab px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-all">
-      🚦 Rate Limiter
-    </button>
-    <button onclick="switchTab('lock')" id="tab-btn-lock"
-            class="tab-btn px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-all">
-      🔒 Distributed Lock
-    </button>
-    <button onclick="switchTab('leaderboard')" id="tab-btn-leaderboard"
-            class="tab-btn px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-all">
-      🏆 Leaderboard
-    </button>
-    <button onclick="switchTab('flashsale')" id="tab-btn-flashsale"
-            class="tab-btn px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-all">
-      ⚡ Flash Sale
-    </button>
-    <button onclick="switchTab('wallet')" id="tab-btn-wallet"
-            class="tab-btn px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 transition-all">
-      💡 Wallet
-    </button>
-  </div>
-</nav>
-
-<!-- ═══════════════ API & POSTMAN BANNER ═══════════════ -->
-<div class="bg-gray-900 border-b border-gray-800/80 py-2 px-4">
-  <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-    <div class="flex items-center gap-2">
-      <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-redis/20 text-redis border border-redis/40">API Endpoint</span>
-      <span class="text-gray-400">Rate Limiter URL:</span>
-      <code id="api-url-display" class="font-mono bg-gray-950 px-2 py-1 rounded text-emerald-400 border border-gray-800 select-all">http://localhost:8080/api/ping</code>
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div>
+      <h1 id="hero-title">Five race conditions in Redis, and the Lua scripts that close them</h1>
+      <p class="hero-lede">
+        Each demo runs the same scenario twice against a real Redis: once as ordinary commands sent from Go,
+        and once as a single Lua script. <strong>The timeline shows every Redis call each client made</strong>,
+        so you can see exactly where the plain version breaks.
+      </p>
+      <div class="hero-meta">
+        <span><svg class="icon" aria-hidden="true"><use href="#i-cylinder"/></svg>Redis 7</span>
+        <span><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Go 1.24, go-redis v9</span>
+        <span><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>Timings in microseconds</span>
+      </div>
     </div>
-    <div class="flex items-center gap-2">
-      <button onclick="copyApiUrl()" id="copy-btn" class="text-gray-300 hover:text-white bg-gray-800 hover:bg-gray-700 px-2.5 py-1 rounded border border-gray-700 transition-all flex items-center gap-1.5">
-        <span id="copy-icon">📋</span> <span id="copy-text">Copy for Postman / cURL</span>
+
+    <div class="hero-race" aria-labelledby="hero-race-title">
+      <div class="hero-race-head">
+        <div>
+          <h2 id="hero-race-title">20 buyers, 5 units in stock</h2>
+          <p>Each bar is one Redis call. Gray reads, black writes, blue Lua.</p>
+        </div>
+        <button class="btn btn--sm" id="hero-run" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>Run again
+        </button>
+      </div>
+      <div class="hero-pair">
+        <div>
+          <h3><span class="dot dot--race" aria-hidden="true"></span>GET, then DECRBY from Go</h3>
+          <div id="hero-naive" class="timeline" aria-live="polite"></div>
+        </div>
+        <div>
+          <h3><span class="dot dot--atomic" aria-hidden="true"></span>One Lua script</h3>
+          <div id="hero-lua" class="timeline" aria-live="polite"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="tabs-bar" id="demos">
+  <div class="wrap">
+    <div class="tabs" role="tablist" aria-label="Demos">
+      <button class="tab" role="tab" id="tab-ratelimit" aria-controls="panel-ratelimit" data-tab="ratelimit">
+        <svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg>Rate limiter
+      </button>
+      <button class="tab" role="tab" id="tab-lock" aria-controls="panel-lock" data-tab="lock">
+        <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>Distributed lock
+      </button>
+      <button class="tab" role="tab" id="tab-flashsale" aria-controls="panel-flashsale" data-tab="flashsale">
+        <svg class="icon" aria-hidden="true"><use href="#i-shopping-cart"/></svg>Flash sale
+      </button>
+      <button class="tab" role="tab" id="tab-wallet" aria-controls="panel-wallet" data-tab="wallet">
+        <svg class="icon" aria-hidden="true"><use href="#i-wallet"/></svg>Wallet transfer
+      </button>
+      <button class="tab" role="tab" id="tab-leaderboard" aria-controls="panel-leaderboard" data-tab="leaderboard">
+        <svg class="icon" aria-hidden="true"><use href="#i-trophy"/></svg>Leaderboard
       </button>
     </div>
   </div>
 </div>
 
-<main class="max-w-7xl mx-auto px-4 py-6">
+<main class="wrap">
 
-<!-- ═══════════════ RATE LIMITER ═══════════════ -->
-<section id="panel-ratelimit" class="tab-panel">
-  <!-- Algorithm Switcher Bar -->
-  <div class="mb-5 bg-gray-900 border border-gray-800 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-3">
-    <div class="flex items-center gap-2">
-      <span class="text-xs font-semibold text-gray-400 uppercase tracking-wider px-2">Algorithm:</span>
-      <div class="flex flex-wrap gap-1.5 bg-gray-950 p-1 rounded-lg border border-gray-800">
-        <button onclick="RL.switchSubTab('sliding')" id="btn-sub-sliding" class="subtab-btn subtab-active">
-          ⏱️ Sliding Window Log (ZSET)
-        </button>
-        <button onclick="RL.switchSubTab('bucket')" id="btn-sub-bucket" class="subtab-btn">
-          🪣 O(1) Token Bucket (HASH)
-        </button>
-        <button onclick="RL.switchSubTab('benchmark')" id="btn-sub-benchmark" class="subtab-btn">
-          ⚡ 100K RPS Benchmark
-        </button>
-        <button onclick="RL.switchSubTab('compare')" id="btn-sub-compare" class="subtab-btn">
-          ⚖️ Algorithmic Comparison
-        </button>
-      </div>
-    </div>
-    <div class="text-xs text-gray-500 hidden md:block">
-      All rate limit decisions are computed <span class="text-emerald-400 font-semibold">atomically in Redis Lua</span>
-    </div>
-  </div>
-
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 space-y-5">
-      
-      <!-- SUB-PANEL 1: SLIDING WINDOW LOG -->
-      <div id="subpanel-sliding" class="space-y-4">
-        <div class="card">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h2 class="section-title">⏱️ Sliding-Window Rate Limiter</h2>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-950 text-emerald-400 border border-emerald-800">GET /api/ping</span>
-              <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-gray-800 text-gray-300 border border-gray-700">Storage: Redis ZSET</span>
-            </div>
-          </div>
-          <p class="text-sm text-gray-400 mb-4">
-            <strong>10 requests / 60s sliding window</strong> per client IP. An atomic Redis Lua script evicts timestamps older than 60s using <code class="code">ZREMRANGEBYSCORE</code>, counts valid requests with <code class="code">ZCARD</code>, and conditionally adds the new request with <code class="code">ZADD</code>. Zero boundary-burst races!
-          </p>
-
-          <!-- Progress & Status -->
-          <div class="mb-5 bg-gray-950 border border-gray-800/80 rounded-xl p-4">
-            <div class="flex justify-between items-center text-xs text-gray-400 mb-2">
-              <span class="font-medium text-gray-300">Window Quota Consumption</span>
-              <span><span id="rl-used" class="font-bold text-white text-sm">0</span> / 10 calls used</span>
-            </div>
-            <div class="w-full bg-gray-800 rounded-full h-3 overflow-hidden mb-2.5">
-              <div id="rl-bar" class="h-3 rounded-full transition-all duration-500 bg-emerald-500" style="width:0%"></div>
-            </div>
-            <div class="flex justify-between items-center text-xs text-gray-500">
-              <span class="flex items-center gap-1.5">
-                <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                Window slides forward · resets in <strong id="rl-reset" class="text-gray-300">60</strong>s
-              </span>
-              <span id="rl-status-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800">10 remaining</span>
-            </div>
-          </div>
-
-          <!-- Buttons -->
-          <div class="flex flex-wrap gap-2.5">
-            <button onclick="RL.sendOne()" id="btn-sw-send" class="btn-primary flex-1 min-w-[140px]">
-              🚀 Send Request (1×)
-            </button>
-            <button onclick="RL.spam()" class="btn-secondary flex-1 min-w-[140px]">
-              ⚡ Spam 10× Rapid
-            </button>
-            <button onclick="RL.reset()" class="btn-ghost text-xs">
-              🔄 Reset Window
-            </button>
-          </div>
-        </div>
-
-        <!-- Under the Hood: Redis State Inspector for Sliding Window -->
-        <div class="card border-blue-900/40 bg-gradient-to-br from-gray-900 via-gray-900 to-blue-950/20">
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-xs font-bold text-blue-400 uppercase tracking-widest flex items-center gap-1.5">
-              <span>🔍 Under the Hood: Redis Sorted Set (ZSET) State</span>
-            </h3>
-            <span class="text-[11px] text-gray-400 font-mono" id="sw-redis-ttl">TTL: --</span>
-          </div>
-
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3 text-xs font-mono">
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Redis Key</div>
-              <div class="text-gray-200 truncate font-semibold" id="sw-redis-key" title="ratelimit:--">ratelimit:--</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Data Structure</div>
-              <div class="text-blue-400 font-semibold">ZSET (Sorted Set)</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Active Items (ZCARD)</div>
-              <div class="text-white font-semibold" id="sw-redis-card">0 / 10</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Time Complexity</div>
-              <div class="text-emerald-400 font-semibold">O(log N + M)</div>
-            </div>
-          </div>
-
-          <!-- Active ZSET Log Timeline -->
-          <div class="bg-gray-950 border border-gray-800 rounded-lg p-3">
-            <div class="text-[11px] font-medium text-gray-400 mb-2 flex justify-between items-center">
-              <span>Stored Timestamps in Window (past 60s):</span>
-              <span class="text-[10px] text-gray-500">Auto-evicted via ZREMRANGEBYSCORE</span>
-            </div>
-            <div id="sw-items-list" class="space-y-1.5 max-h-36 overflow-y-auto">
-              <div class="text-xs text-gray-600 italic py-2 text-center">No active requests logged in the current window. Click "Send Request" to record calls.</div>
-            </div>
-          </div>
-        </div>
+<!-- ═══════════ RATE LIMITER ═══════════ -->
+<section class="panel" id="panel-ratelimit" role="tabpanel" aria-labelledby="tab-ratelimit" hidden>
+  <div class="panel-grid">
+    <div class="panel-main">
+      <div class="panel-intro">
+        <h2>Rate limiter</h2>
+        <p>
+          A limiter that reads the counter, decides, then increments lets every request that read the
+          counter at the same moment through. The Lua version counts and records the request in one step,
+          so 20 simultaneous requests against a limit of 10 get exactly 10 through.
+        </p>
       </div>
 
-      <!-- SUB-PANEL 2: O(1) TOKEN BUCKET -->
-      <div id="subpanel-bucket" class="space-y-4 hidden">
-        <div class="card border-amber-900/40">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h2 class="section-title text-amber-400">🪣 O(1) Token Bucket Rate Limiter</h2>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-amber-950 text-amber-400 border border-amber-800">GET /api/ratelimit/token-bucket/ping</span>
-              <span class="px-2 py-0.5 rounded text-[11px] font-mono bg-gray-800 text-gray-300 border border-gray-700">Storage: Redis HASH</span>
-            </div>
+      <div class="card race" data-race="ratelimit" data-script="sliding-window"
+           data-label-naive="GET, then INCR from Go" data-label-lua="sliding_window.lua"
+           data-clients="20" data-clients-label="Requests" data-clients-max="40"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3>Try it yourself</h3>
+            <p>Your requests count against a real limit for your IP address.</p>
           </div>
-          <p class="text-sm text-gray-400 mb-4">
-            <strong>Burst Capacity: 10 tokens · Refill Rate: 2.0 tokens/second</strong>. Continuous fractional token refill with constant $O(1)$ memory. An atomic Redis Lua script checks and refills tokens on-the-fly using microsecond delta math — zero background cron jobs or background tick threads required!
-          </p>
-
-          <!-- Interactive Bucket Visualizer & Coins -->
-          <div class="mb-5 bg-gray-950 border border-gray-800 rounded-xl p-4">
-            <div class="flex justify-between items-center text-xs text-gray-400 mb-3">
-              <div>
-                <span class="font-semibold text-white text-sm" id="tb-tokens-val">10.0</span>
-                <span class="text-gray-400"> / 10 tokens available</span>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                  +2.0 tokens / sec
-                </span>
-                <span id="tb-status-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800">READY</span>
-              </div>
-            </div>
-
-            <!-- Token Coin Slots (Visual Stack) -->
-            <div class="flex justify-between items-center gap-1 mb-3 p-2 bg-gray-900/60 rounded-lg border border-gray-800/80">
-              <div id="coin-1" class="token-coin token-coin-active" title="Token 1">🪙</div>
-              <div id="coin-2" class="token-coin token-coin-active" title="Token 2">🪙</div>
-              <div id="coin-3" class="token-coin token-coin-active" title="Token 3">🪙</div>
-              <div id="coin-4" class="token-coin token-coin-active" title="Token 4">🪙</div>
-              <div id="coin-5" class="token-coin token-coin-active" title="Token 5">🪙</div>
-              <div id="coin-6" class="token-coin token-coin-active" title="Token 6">🪙</div>
-              <div id="coin-7" class="token-coin token-coin-active" title="Token 7">🪙</div>
-              <div id="coin-8" class="token-coin token-coin-active" title="Token 8">🪙</div>
-              <div id="coin-9" class="token-coin token-coin-active" title="Token 9">🪙</div>
-              <div id="coin-10" class="token-coin token-coin-active" title="Token 10">🪙</div>
-            </div>
-
-            <!-- Fluid Fill Bar -->
-            <div class="w-full bg-gray-800 rounded-full h-3 overflow-hidden">
-              <div id="tb-bar" class="h-3 rounded-full transition-all duration-300 bg-amber-500" style="width:100%"></div>
-            </div>
-            <div class="flex justify-between items-center text-xs text-gray-500 mt-2">
-              <span>Burst tolerance: 10 calls instantaneous</span>
-              <span id="tb-refill-note">Refills smoothly every 500ms</span>
-            </div>
-          </div>
-
-          <!-- Token Bucket Buttons -->
-          <div class="flex flex-wrap gap-2.5">
-            <button onclick="RL.sendTokenBucketOne()" id="btn-tb-send" class="btn-primary bg-amber-600 hover:bg-amber-700 flex-1 min-w-[140px]">
-              🪙 Consume 1 Token
-            </button>
-            <button onclick="RL.burstTokenBucket(5)" class="btn-secondary flex-1 min-w-[140px]">
-              💥 Burst 5 Tokens
-            </button>
-            <button onclick="RL.spamTokenBucket(15)" class="btn-secondary flex-1 min-w-[140px]">
-              🌊 Spam 15 Tokens
-            </button>
-            <button onclick="RL.resetTokenBucket()" class="btn-ghost text-xs">
-              🔄 Reset Bucket
-            </button>
+          <div class="segmented segmented--scroll" role="tablist" aria-label="Algorithm" id="rl-algos">
+            <button role="tab" aria-selected="true" data-algo="sliding" id="rl-algo-sliding" aria-controls="rl-sub-sliding">Sliding window</button>
+            <button role="tab" aria-selected="false" data-algo="bucket" id="rl-algo-bucket" aria-controls="rl-sub-bucket">Token bucket</button>
+            <button role="tab" aria-selected="false" data-algo="benchmark" id="rl-algo-benchmark" aria-controls="rl-sub-benchmark">Benchmark</button>
+            <button role="tab" aria-selected="false" data-algo="compare" id="rl-algo-compare" aria-controls="rl-sub-compare">Compare</button>
           </div>
         </div>
 
-        <!-- Under the Hood: Redis State Inspector for Token Bucket -->
-        <div class="card border-amber-900/40 bg-gradient-to-br from-gray-900 via-gray-900 to-amber-950/20">
-          <div class="flex items-center justify-between mb-3">
-            <h3 class="text-xs font-bold text-amber-400 uppercase tracking-widest flex items-center gap-1.5">
-              <span>🔍 Under the Hood: Redis Hash ({tokens, last_us}) State</span>
-            </h3>
-            <span class="text-[11px] text-gray-400 font-mono" id="tb-redis-ttl">TTL: --</span>
+        <!-- Sliding window -->
+        <div id="rl-sub-sliding" role="tabpanel" aria-labelledby="rl-algo-sliding">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px">
+            <span><b class="num" id="rl-used">0</b> of 10 requests used in the last 60 seconds</span>
+            <span id="rl-status" class="badge badge--ok">10 left</span>
           </div>
-
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3 text-xs font-mono">
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Redis Key</div>
-              <div class="text-amber-300 truncate font-semibold" id="tb-redis-key" title="ratelimit:tb:--">ratelimit:tb:--</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Data Structure</div>
-              <div class="text-amber-400 font-semibold">HASH (2 fields)</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Stored Tokens</div>
-              <div class="text-white font-semibold" id="tb-redis-tokens">10.00 / 10</div>
-            </div>
-            <div class="stat-card p-2 bg-gray-950/90">
-              <div class="text-gray-500 text-[10px]">Time Complexity</div>
-              <div class="text-emerald-400 font-semibold">Strict O(1)</div>
-            </div>
+          <div class="meter" id="rl-meter" role="meter" aria-label="Requests used" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><span></span></div>
+          <div class="btn-row" style="margin-top:16px">
+            <button class="btn btn--primary" type="button" id="rl-send"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>Send 1 request</button>
+            <button class="btn" type="button" id="rl-spam"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Send 12 at once</button>
+            <button class="btn btn--quiet" type="button" id="rl-reset"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>Clear my window</button>
           </div>
-
-          <!-- Formula & State breakdown -->
-          <div class="bg-gray-950 border border-gray-800 rounded-lg p-3 text-xs font-mono space-y-1.5">
-            <div class="text-gray-400 flex justify-between">
-              <span>Last Request Timestamp (last_us):</span>
-              <span id="tb-last-us" class="text-gray-200">--</span>
-            </div>
-            <div class="text-gray-400 flex justify-between">
-              <span>Elapsed Since Last Call (Δt):</span>
-              <span id="tb-elapsed" class="text-emerald-400">0 ms</span>
-            </div>
-            <div class="text-gray-400 flex justify-between border-t border-gray-800 pt-1.5">
-              <span>Lua On-the-Fly Refill Formula:</span>
-              <span class="text-amber-300">tokens = min(10, tokens + (Δt_s * 2.0))</span>
-            </div>
+          <dl class="stats" style="margin-top:16px">
+            <div class="stat"><dt>Redis key</dt><dd id="sw-key" title="">ratelimit:…</dd></div>
+            <div class="stat"><dt>Members (ZCARD)</dt><dd id="sw-card">0 / 10</dd></div>
+            <div class="stat"><dt>Key expires in</dt><dd id="sw-ttl">—</dd></div>
+            <div class="stat"><dt>Window resets in</dt><dd id="rl-reset-in">60 s</dd></div>
+          </dl>
+          <div style="margin-top:14px">
+            <div class="label" style="font-size:13px;color:var(--ink-3);margin-bottom:6px">Timestamps stored in the sorted set</div>
+            <div class="window-items" id="sw-items"></div>
+          </div>
+          <div class="card-foot">
+            <span class="endpoint"><b>GET</b><code>/api/ping</code></span>
+            <button class="btn btn--quiet btn--sm" type="button" data-curl="GET /api/ping"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy as curl</button>
           </div>
         </div>
-      </div>
 
-      <!-- SUB-PANEL 3: 100K RPS BENCHMARK -->
-      <div id="subpanel-benchmark" class="space-y-4 hidden">
-        <div class="card border-redis/40 bg-gradient-to-br from-gray-900 via-gray-900 to-redis/10">
-          <div class="flex items-center justify-between mb-2">
-            <h3 class="section-title text-redis">⚡ 100K RPS High-Throughput Benchmark</h3>
-            <span class="text-xs bg-redis/20 text-redis px-2 py-0.5 rounded-full border border-redis/40 font-semibold">O(1) Token Bucket Lua</span>
+        <!-- Token bucket -->
+        <div id="rl-sub-bucket" role="tabpanel" aria-labelledby="rl-algo-bucket" hidden>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+            <span><b class="num" id="tb-tokens">10.0</b> of 10 tokens, refilling 2 per second</span>
+            <span id="tb-status" class="badge badge--ok">Ready</span>
           </div>
-          <p class="text-xs text-gray-400 mb-4">
-            Spins up an in-engine Go worker pool (150 concurrent goroutines) firing <strong>100,000 requests</strong> directly against the atomic Lua Token Bucket script in Redis. Demonstrates massive concurrency without Redis race conditions.
+          <div class="coins" id="tb-coins" aria-hidden="true"></div>
+          <div class="btn-row">
+            <button class="btn btn--primary" type="button" id="tb-send"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>Use 1 token</button>
+            <button class="btn" type="button" id="tb-burst">Send 5 at once</button>
+            <button class="btn" type="button" id="tb-spam"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Send 15 at once</button>
+            <button class="btn btn--quiet" type="button" id="tb-reset"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>Refill bucket</button>
+          </div>
+          <dl class="stats" style="margin-top:16px">
+            <div class="stat"><dt>Redis key</dt><dd id="tb-key">ratelimit:tb:…</dd></div>
+            <div class="stat"><dt>Stored tokens</dt><dd id="tb-stored">10.00</dd></div>
+            <div class="stat"><dt>Since last call</dt><dd id="tb-elapsed">0 ms</dd></div>
+            <div class="stat"><dt>Key expires in</dt><dd id="tb-ttl">—</dd></div>
+          </dl>
+          <p style="margin-top:12px;font-size:14px;color:var(--ink-3)">
+            The script refills on every call with <code>tokens = min(10, tokens + elapsed × 2)</code>, so no background job is needed and each client costs one small hash.
           </p>
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
-            <div>
-              <label class="text-xs text-gray-500 block mb-1">Total Requests</label>
-              <select id="bm-total" class="input text-sm w-full">
-                <option value="100000" selected>100,000 requests</option>
-                <option value="50000">50,000 requests</option>
-                <option value="20000">20,000 requests</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs text-gray-500 block mb-1">Worker Goroutines</label>
-              <select id="bm-workers" class="input text-sm w-full">
-                <option value="150" selected>150 workers</option>
-                <option value="200">200 workers</option>
-                <option value="100">100 workers</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs text-gray-500 block mb-1">Bucket Rate Limit</label>
-              <select id="bm-rate" class="input text-sm w-full">
-                <option value="10000" selected>10,000 / sec (Stress & Limits)</option>
-                <option value="25000">25,000 / sec</option>
-                <option value="50000">50,000 / sec</option>
-                <option value="100000">100,000 / sec</option>
-              </select>
-            </div>
-          </div>
-          <button onclick="RL.runBenchmark()" id="bm-btn" class="btn-primary w-full py-2.5 flex items-center justify-center gap-2 font-bold">
-            <span>🚀 Run 100,000 RPS Stress Benchmark</span>
-          </button>
-
-          <!-- Benchmark Stats -->
-          <div id="bm-stats" class="hidden mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div class="stat-card border-redis/40">
-              <div class="text-xl md:text-2xl font-bold text-white font-mono" id="bm-rps">–</div>
-              <div class="text-xs text-redis mt-0.5 font-semibold">Achieved RPS</div>
-            </div>
-            <div class="stat-card">
-              <div class="text-xl md:text-2xl font-bold text-emerald-400 font-mono" id="bm-allowed">–</div>
-              <div class="text-xs text-gray-500 mt-0.5">Allowed (200)</div>
-            </div>
-            <div class="stat-card">
-              <div class="text-xl md:text-2xl font-bold text-red-400 font-mono" id="bm-denied">–</div>
-              <div class="text-xs text-gray-500 mt-0.5">Rate Limited (429)</div>
-            </div>
-            <div class="stat-card">
-              <div class="text-xl md:text-2xl font-bold text-gray-300 font-mono" id="bm-duration">–</div>
-              <div class="text-xs text-gray-500 mt-0.5">Duration</div>
-            </div>
+          <div class="card-foot">
+            <span class="endpoint"><b>GET</b><code>/api/ratelimit/token-bucket/ping</code></span>
+            <button class="btn btn--quiet btn--sm" type="button" data-curl="GET /api/ratelimit/token-bucket/ping"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Copy as curl</button>
           </div>
         </div>
-      </div>
 
-      <!-- SUB-PANEL 4: ARCHITECTURAL COMPARISON -->
-      <div id="subpanel-compare" class="space-y-4 hidden">
-        <div class="card">
-          <h2 class="section-title text-indigo-400">⚖️ Algorithmic Comparison: Sliding Window vs. Token Bucket</h2>
-          <p class="text-sm text-gray-400 mb-4">
-            Understanding the architectural tradeoffs between Redis rate-limiting algorithms is crucial when designing high-scale APIs.
+        <!-- Benchmark -->
+        <div id="rl-sub-benchmark" role="tabpanel" aria-labelledby="rl-algo-benchmark" hidden>
+          <p style="font-size:14px;color:var(--ink-2);margin-bottom:14px">
+            A pool of goroutines on the server calls the token-bucket script as fast as Redis allows. Every call is a full round trip to Redis.
           </p>
+          <div class="form-row">
+            <div class="field"><label for="bm-total">Calls</label>
+              <select id="bm-total" class="select"><option value="100000">100,000</option><option value="50000" selected>50,000</option><option value="20000">20,000</option></select></div>
+            <div class="field"><label for="bm-workers">Goroutines</label>
+              <select id="bm-workers" class="select"><option value="100">100</option><option value="150" selected>150</option><option value="200">200</option></select></div>
+            <div class="field"><label for="bm-rate">Bucket refill rate</label>
+              <select id="bm-rate" class="select"><option value="10000" selected>10,000 / s</option><option value="50000">50,000 / s</option><option value="100000">100,000 / s</option></select></div>
+            <button class="btn btn--primary" type="button" id="bm-run"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>Run benchmark</button>
+          </div>
+          <dl class="stats" id="bm-stats" style="margin-top:16px" hidden>
+            <div class="stat"><dt>Throughput</dt><dd class="big" id="bm-rps">—</dd></div>
+            <div class="stat"><dt>Allowed</dt><dd class="big" id="bm-allowed">—</dd></div>
+            <div class="stat"><dt>Rate limited</dt><dd class="big" id="bm-denied">—</dd></div>
+            <div class="stat"><dt>Took</dt><dd class="big" id="bm-duration">—</dd></div>
+          </dl>
+        </div>
 
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs border border-gray-800 rounded-lg overflow-hidden">
-              <thead class="bg-gray-950 text-gray-300 uppercase tracking-wider font-semibold border-b border-gray-800">
-                <tr>
-                  <th class="p-3">Architectural Metric</th>
-                  <th class="p-3 text-blue-400">Sliding Window Log</th>
-                  <th class="p-3 text-amber-400">O(1) Token Bucket</th>
-                  <th class="p-3 text-gray-400">Fixed Window Counter</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-800 font-mono text-gray-300">
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Redis Data Structure</td>
-                  <td class="p-3 text-blue-300">Sorted Set (ZSET)</td>
-                  <td class="p-3 text-amber-300">Hash (HASH)</td>
-                  <td class="p-3 text-gray-400">String (INCR)</td>
-                </tr>
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Memory per Client</td>
-                  <td class="p-3 text-red-400">O(N) (scales with calls)</td>
-                  <td class="p-3 text-emerald-400 font-bold">Strict O(1) (~64 bytes)</td>
-                  <td class="p-3 text-emerald-400">Strict O(1) (~32 bytes)</td>
-                </tr>
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Time Complexity</td>
-                  <td class="p-3 text-amber-400">O(log N + M)</td>
-                  <td class="p-3 text-emerald-400 font-bold">Strict O(1)</td>
-                  <td class="p-3 text-emerald-400">Strict O(1)</td>
-                </tr>
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Burst Tolerance</td>
-                  <td class="p-3 text-gray-300">Strict cap per window</td>
-                  <td class="p-3 text-emerald-400">Configurable burst capacity</td>
-                  <td class="p-3 text-red-400">2× burst at window edges</td>
-                </tr>
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Precision</td>
-                  <td class="p-3 text-emerald-400">100% exact to millisecond</td>
-                  <td class="p-3 text-emerald-400">Continuous fractional</td>
-                  <td class="p-3 text-amber-400">Coarse window resets</td>
-                </tr>
-                <tr class="hover:bg-gray-950/60">
-                  <td class="p-3 font-sans text-gray-400 font-medium">Recommended For</td>
-                  <td class="p-3 font-sans text-gray-300">Auth routes, password reset, payment endpoints</td>
-                  <td class="p-3 font-sans text-gray-300">Public APIs, edge gateways, microservice RPCs</td>
-                  <td class="p-3 font-sans text-gray-300">Basic tier caps where bursts are tolerable</td>
-                </tr>
+        <!-- Compare -->
+        <div id="rl-sub-compare" role="tabpanel" aria-labelledby="rl-algo-compare" hidden>
+          <div class="table-wrap">
+            <table class="table compare">
+              <thead><tr><th scope="col"></th><th scope="col">Sliding window log</th><th scope="col">Token bucket</th><th scope="col">Fixed window</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Redis type</th><td>Sorted set</td><td>Hash</td><td>String + INCR</td></tr>
+                <tr><th scope="row">Memory per client</th><td>Grows with requests</td><td>Constant, 2 fields</td><td>Constant, 1 key</td></tr>
+                <tr><th scope="row">Cost per call</th><td>O(log N + M)</td><td>O(1)</td><td>O(1)</td></tr>
+                <tr><th scope="row">Bursts</th><td>Hard cap per window</td><td>Up to bucket size</td><td>Up to 2× at window edges</td></tr>
+                <tr><th scope="row">Good for</th><td>Login, password reset, payments</td><td>Public APIs, gateways</td><td>Rough per-plan caps</td></tr>
               </tbody>
             </table>
           </div>
         </div>
       </div>
 
-      <!-- Live Request Log -->
       <div class="card">
-        <div class="flex items-center justify-between mb-3">
-          <div class="flex items-center gap-2">
-            <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-widest">Live Request Stream</h3>
-            <span id="log-count" class="text-[11px] px-2 py-0.2 rounded-full bg-gray-800 text-gray-400">0 logs</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <button onclick="RL.clearLog()" class="text-xs text-gray-500 hover:text-gray-300">Clear</button>
-          </div>
-        </div>
-        <div id="rl-log" class="log-area"></div>
+        <div class="card-head"><h3>Request log</h3><button class="btn btn--quiet btn--sm" type="button" data-clear="rl-log">Clear</button></div>
+        <ol class="log" id="rl-log" aria-live="polite" data-empty="Requests you send show up here."></ol>
       </div>
     </div>
 
-    <!-- RIGHT PANEL: DUAL LUA SCRIPT & NETWORK TELEMETRY -->
-    <div class="space-y-4">
-      
-      <!-- Script Tabs -->
-      <div class="lua-panel">
-        <div class="lua-header">
-          <span>Atomic Lua Script</span>
-          <div class="flex gap-1">
-            <button onclick="RL.switchScriptTab('sliding')" id="btn-script-sliding" class="px-2 py-0.5 rounded text-[11px] bg-gray-800 text-white font-semibold">
-              ZSET Script
-            </button>
-            <button onclick="RL.switchScriptTab('bucket')" id="btn-script-bucket" class="px-2 py-0.5 rounded text-[11px] text-gray-400 hover:text-white">
-              HASH Script
-            </button>
-          </div>
-        </div>
-
-        <!-- Script 1: Sliding Window -->
-        <div id="code-view-sliding">
-          <pre class="lua-code">-- KEYS[1] : sorted-set per client IP
--- ARGV    : now_ms, window_ms, limit, uid
-
-local now    = tonumber(ARGV[1])
-local window = tonumber(ARGV[2])
-local limit  = tonumber(ARGV[3])
-local uid    = ARGV[4]
-
-<span class="lua-comment">-- 1. Evict entries outside sliding window</span>
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - window)
-
-<span class="lua-comment">-- 2. Count active requests in window</span>
-local count = redis.call('ZCARD', KEYS[1])
-
-if count &lt; limit then
-  <span class="lua-comment">-- 3. Record request with timestamp score</span>
-  redis.call('ZADD', KEYS[1], now, uid)
-  redis.call('PEXPIRE', KEYS[1], window)
-  return {1, limit - count - 1, now + window}
-else
-  <span class="lua-comment">-- 4. Calculate exact reset time from oldest</span>
-  local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-  local reset_at = now + window
-  if #oldest &gt;= 2 then
-    reset_at = tonumber(oldest[2]) + window
-  end
-  return {0, 0, reset_at}
-end</pre>
-          <div class="lua-why">
-            <span class="text-redis font-semibold">Why Lua for ZSET?</span> A naive client doing <code class="code">ZCARD</code> then <code class="code">ZADD</code> creates a concurrency race condition where 100 parallel calls can all read <code class="code">count=9</code> and all pass. Lua guarantees atomic check-and-insert.
-          </div>
-        </div>
-
-        <!-- Script 2: Token Bucket -->
-        <div id="code-view-bucket" class="hidden">
-          <pre class="lua-code">-- KEYS[1] : hash per client IP
--- ARGV    : rate, capacity, now_us, requested
-
-local key       = KEYS[1]
-local rate      = tonumber(ARGV[1])
-local capacity  = tonumber(ARGV[2])
-local now_us    = tonumber(ARGV[3])
-local requested = tonumber(ARGV[4])
-
-<span class="lua-comment">-- 1. Read existing token count and last timestamp</span>
-local data = redis.call('HMGET', key, 'tokens', 'last_us')
-local tokens = tonumber(data[1])
-local last_us = tonumber(data[2])
-
-if not tokens then
-  tokens = capacity
-  last_us = now_us
-else
-  if now_us &gt; last_us then
-    <span class="lua-comment">-- 2. On-the-fly continuous refill</span>
-    local elapsed_s = (now_us - last_us) / 1000000.0
-    tokens = math.min(capacity, tokens + elapsed_s * rate)
-    last_us = now_us
-  end
-end
-
-<span class="lua-comment">-- 3. Atomically consume token if available</span>
-if tokens &gt;= requested then
-  tokens = tokens - requested
-  redis.call('HMSET', key, 'tokens', tokens, 'last_us', last_us)
-  redis.call('PEXPIRE', key, 10000)
-  return {1, math.floor(tokens)}
-else
-  redis.call('HMSET', key, 'tokens', tokens, 'last_us', last_us)
-  redis.call('PEXPIRE', key, 10000)
-  return {0, math.floor(tokens)}
-end</pre>
-          <div class="lua-why">
-            <span class="text-amber-400 font-semibold">Why Lua for Token Bucket?</span> Calculates fractional token refill on-the-fly in microseconds inside Redis engine. Keeps memory strictly $O(1)$ without any background worker threads or timer jobs!
-          </div>
+    <aside class="panel-aside">
+      <div class="card code-card" data-script-card="sliding-window" data-file="sliding_window.lua">
+        <div class="code-why"><strong>Why Lua:</strong> with separate <code>ZCARD</code> and <code>ZADD</code> calls, every request that reads a count of 9 is let in. The script evicts, counts and records in one step that nothing else can interrupt.</div>
+      </div>
+      <div class="card">
+        <div class="card-head" style="margin-bottom:10px"><h3>Last response</h3><span class="badge" id="http-status">None yet</span></div>
+        <div class="headers">
+          <div><span>Latency</span><span id="http-latency">—</span></div>
+          <div><span>X-RateLimit-Limit</span><span id="hdr-limit">—</span></div>
+          <div><span>X-RateLimit-Remaining</span><span id="hdr-remaining">—</span></div>
+          <div><span>X-RateLimit-Reset</span><span id="hdr-reset">—</span></div>
+          <div><span>X-RateLimit-Algorithm</span><span id="hdr-algo">—</span></div>
         </div>
       </div>
-
-      <!-- Live Network Response & Headers Inspector -->
-      <div class="card bg-gray-950 border-gray-800 text-xs font-mono">
-        <div class="flex items-center justify-between mb-2">
-          <span class="text-gray-400 font-semibold uppercase tracking-wider text-[11px]">Last HTTP Response</span>
-          <span id="http-status-badge" class="px-2 py-0.5 rounded text-[11px] font-bold bg-gray-800 text-gray-400">None</span>
-        </div>
-        <div class="space-y-1.5 text-gray-300">
-          <div class="flex justify-between">
-            <span class="text-gray-500">Latency:</span>
-            <span id="http-latency" class="text-emerald-400">-- ms</span>
-          </div>
-          <div class="flex justify-between">
-            <span class="text-gray-500">Endpoint:</span>
-            <span id="http-endpoint" class="text-gray-200 truncate max-w-[180px]">/api/ping</span>
-          </div>
-          <div class="border-t border-gray-800/80 my-1.5"></div>
-          <div class="text-[10px] text-gray-500 uppercase tracking-wider mb-1 font-sans">Emitted Response Headers</div>
-          <div class="bg-gray-900/80 p-2 rounded border border-gray-800/60 space-y-1 text-[11px]">
-            <div><span class="text-gray-500">X-RateLimit-Limit:</span> <span id="hdr-limit" class="text-gray-300">10</span></div>
-            <div><span class="text-gray-500">X-RateLimit-Remaining:</span> <span id="hdr-remaining" class="text-emerald-400">10</span></div>
-            <div><span class="text-gray-500">X-RateLimit-Reset:</span> <span id="hdr-reset" class="text-gray-300">--</span></div>
-            <div><span class="text-gray-500">X-RateLimit-Algorithm:</span> <span id="hdr-algo" class="text-blue-400">sliding_window</span></div>
-          </div>
-        </div>
-      </div>
-    </div>
+    </aside>
   </div>
 </section>
 
-<!-- ═══════════════ DISTRIBUTED LOCK ═══════════════ -->
-<section id="panel-lock" class="tab-panel hidden">
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 space-y-4">
-      <div class="card">
-        <h2 class="section-title">🔒 Distributed Lock</h2>
-        <p class="text-sm text-gray-400 mb-4">
-          Acquire uses <code class="code">SET NX PX</code> (atomic natively).
-          Release uses Lua to atomically check token ownership before deleting.
+<!-- ═══════════ LOCK ═══════════ -->
+<section class="panel" id="panel-lock" role="tabpanel" aria-labelledby="tab-lock" hidden>
+  <div class="panel-grid">
+    <div class="panel-main">
+      <div class="panel-intro">
+        <h2>Distributed lock</h2>
+        <p>
+          Worker A takes the lock, then stalls (a GC pause, a slow disk) until its lock expires. Worker B takes the lock.
+          When A wakes up and runs a plain <code>DEL</code>, it deletes <em>B's</em> lock, and worker C walks straight in.
+          The Lua release only deletes the key if it still holds A's token.
         </p>
-        <div class="mb-4 flex gap-3 items-center flex-wrap">
-          <label class="text-xs text-gray-400">Resource:</label>
-          <select id="lock-resource" class="input text-sm flex-1 min-w-[140px]">
-            <option>payment-processor</option>
-            <option>inventory-service</option>
-            <option>email-sender</option>
-          </select>
-          <label class="text-xs text-gray-400">TTL:</label>
-          <select id="lock-ttl" class="input text-sm w-24">
-            <option value="5000">5s</option>
-            <option value="10000">10s</option>
-            <option value="30000">30s</option>
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-4">
-          <!-- Worker A -->
-          <div id="worker-a-card" class="worker-card">
-            <div class="flex items-center justify-between mb-3">
-              <span class="font-semibold text-blue-400">Worker A</span>
-              <span id="wa-status" class="status-badge status-free">🔓 free</span>
-            </div>
-            <div class="text-xs text-gray-500 mb-3">Token: <span id="wa-token" class="text-gray-400 break-all">—</span></div>
-            <div class="flex gap-2">
-              <button onclick="Lock.acquire('A')" id="wa-acquire" class="btn-primary text-xs flex-1 py-2">Acquire</button>
-              <button onclick="Lock.release('A')" id="wa-release" class="btn-ghost text-xs flex-1 py-2" disabled>Release</button>
-            </div>
-          </div>
-          <!-- Worker B -->
-          <div id="worker-b-card" class="worker-card">
-            <div class="flex items-center justify-between mb-3">
-              <span class="font-semibold text-purple-400">Worker B</span>
-              <span id="wb-status" class="status-badge status-free">🔓 free</span>
-            </div>
-            <div class="text-xs text-gray-500 mb-3">Token: <span id="wb-token" class="text-gray-400 break-all">—</span></div>
-            <div class="flex gap-2">
-              <button onclick="Lock.acquire('B')" id="wb-acquire" class="btn-primary text-xs flex-1 py-2">Acquire</button>
-              <button onclick="Lock.release('B')" id="wb-release" class="btn-ghost text-xs flex-1 py-2" disabled>Release</button>
-            </div>
-          </div>
-        </div>
-        <button onclick="Lock.race()" class="btn-secondary w-full mt-4 text-sm">⚡ Race Both Workers Simultaneously</button>
       </div>
-      <div class="card">
-        <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-widest mb-3">Event Log</h3>
-        <div id="lock-log" class="log-area"></div>
-      </div>
-    </div>
-    <div class="lua-panel">
-      <div class="lua-header">Lua Script <span class="text-gray-500 font-normal">— unlock only</span></div>
-      <pre class="lua-code">-- KEYS[1] : lock key
--- ARGV[1] : owner token
 
-<span class="lua-comment">-- The critical check: only the TRUE
--- owner can release the lock.</span>
-if redis.call('GET', KEYS[1])
-     == ARGV[1] then
-  return redis.call('DEL', KEYS[1])
-else
-  return 0  <span class="lua-comment">-- token mismatch</span>
-end</pre>
-      <div class="lua-why">
-        <span class="text-redis font-semibold">Why Lua?</span> A plain <code class="code">DEL</code> would release <em>any</em> holder's lock. The Lua script atomically verifies the token before deleting — making crash-safe ownership checking possible.
+      <div class="card race" data-race="lock" data-script="lock-release"
+           data-label-naive="Plain DEL" data-label-lua="release.lua" data-no-clients="true"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h3>Try it yourself</h3><p>Acquire uses <code>SET NX PX</code>. Release sends the worker's token to the Lua script.</p></div>
+        </div>
+        <div class="form-row" style="margin-bottom:14px">
+          <div class="field"><label for="lock-resource">Resource</label>
+            <select id="lock-resource" class="select"><option>payment-processor</option><option>inventory-service</option><option>email-sender</option></select></div>
+          <div class="field"><label for="lock-ttl">Lock expires after</label>
+            <select id="lock-ttl" class="select"><option value="5000">5 seconds</option><option value="10000">10 seconds</option><option value="30000">30 seconds</option></select></div>
+        </div>
+        <div class="workers">
+          <div class="worker" id="worker-A" data-held="false">
+            <div class="worker-head"><strong>Worker A</strong><span class="badge" data-role="status">Free</span></div>
+            <div class="worker-token">Token: <span data-role="token">none</span></div>
+            <div class="btn-row"><button class="btn btn--primary btn--sm" type="button" data-lock="acquire" data-worker="A">Acquire</button><button class="btn btn--sm" type="button" data-lock="release" data-worker="A" disabled>Release</button></div>
+          </div>
+          <div class="worker" id="worker-B" data-held="false">
+            <div class="worker-head"><strong>Worker B</strong><span class="badge" data-role="status">Free</span></div>
+            <div class="worker-token">Token: <span data-role="token">none</span></div>
+            <div class="btn-row"><button class="btn btn--primary btn--sm" type="button" data-lock="acquire" data-worker="B">Acquire</button><button class="btn btn--sm" type="button" data-lock="release" data-worker="B" disabled>Release</button></div>
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn" type="button" id="lock-race"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Both acquire at once</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Event log</h3><button class="btn btn--quiet btn--sm" type="button" data-clear="lock-log">Clear</button></div>
+        <ol class="log" id="lock-log" aria-live="polite" data-empty="Acquire or release a lock to see events."></ol>
       </div>
     </div>
+    <aside class="panel-aside">
+      <div class="card code-card" data-script-card="lock-release" data-file="release.lua">
+        <div class="code-why"><strong>Why Lua:</strong> checking the owner with <code>GET</code> and then calling <code>DEL</code> leaves a gap where the lock can expire and change hands. The script compares and deletes in one step.</div>
+      </div>
+    </aside>
   </div>
 </section>
 
-<!-- ═══════════════ LEADERBOARD ═══════════════ -->
-<section id="panel-leaderboard" class="tab-panel hidden">
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 space-y-4">
-      <div class="card">
-        <h2 class="section-title">🏆 Real-Time Leaderboard</h2>
-        <p class="text-sm text-gray-400 mb-4">
-          Score updates stream live via SSE. The Lua script atomically updates score and
-          snapshots rank + neighbors — no stale rank between two reads.
+<!-- ═══════════ FLASH SALE ═══════════ -->
+<section class="panel" id="panel-flashsale" role="tabpanel" aria-labelledby="tab-flashsale" hidden>
+  <div class="panel-grid">
+    <div class="panel-main">
+      <div class="panel-intro">
+        <h2>Flash sale</h2>
+        <p>
+          Buyers who read the stock before anyone decrements it all see units available, so the shop sells
+          more than it has. The Lua script checks and decrements in one step, so stock can never go below zero,
+          without a mutex in Go.
         </p>
-        <div class="flex gap-3 flex-wrap mb-4">
-          <input id="lb-player" type="text" placeholder="Player name" class="input flex-1 min-w-[120px]" />
-          <input id="lb-score" type="number" placeholder="Score" class="input w-28" />
-          <button onclick="LB.updateScore()" class="btn-primary">Submit Score</button>
-        </div>
-        <div class="flex gap-3 flex-wrap">
-          <button onclick="LB.seed()" class="btn-secondary flex-1 text-sm">🎲 Seed 20 Players</button>
-          <button onclick="LB.reset()" class="btn-ghost text-sm">Reset Board</button>
-        </div>
       </div>
-      <!-- SSE indicator -->
-      <div class="flex items-center gap-2 px-1">
-        <div id="sse-dot" class="w-2 h-2 rounded-full bg-gray-600"></div>
-        <span id="sse-label" class="text-xs text-gray-500">SSE disconnected</span>
-      </div>
-      <!-- Rank card -->
-      <div id="lb-rank-card" class="hidden card border-redis/40 bg-redis/5">
-        <div class="flex items-center justify-between">
+
+      <div class="card race" data-race="flashsale" data-script="flash-sale"
+           data-label-naive="GET, then DECRBY from Go" data-label-lua="buy.lua"
+           data-clients="20" data-clients-label="Buyers" data-clients-max="40"></div>
+
+      <div class="card">
+        <div class="card-head"><div><h3>Try it yourself</h3><p>This sale is shared with everyone viewing the page right now.</p></div></div>
+        <div class="stock">
           <div>
-            <div class="text-xs text-gray-400">Your rank</div>
-            <div class="text-3xl font-bold text-redis">#<span id="lb-my-rank">–</span></div>
-            <div class="text-xs text-gray-400">of <span id="lb-total">–</span> players · Score: <span id="lb-my-score" class="text-white">–</span></div>
+            <div style="font-size:13px;color:var(--ink-3)">Units left</div>
+            <div class="stock-num" id="fs-stock">—</div>
           </div>
-          <div class="text-right text-xs text-gray-400 space-y-1">
-            <div>▲ <span id="lb-above" class="text-gray-300">–</span></div>
-            <div class="text-redis font-bold"><span id="lb-you-name">you</span></div>
-            <div>▼ <span id="lb-below" class="text-gray-300">–</span></div>
-          </div>
+          <div class="meter" id="fs-meter" aria-hidden="true"><span></span></div>
+        </div>
+        <div class="form-row" style="margin-top:16px">
+          <div class="field"><label for="fs-stock-input">Start a sale with</label><input id="fs-stock-input" class="input" type="number" inputmode="numeric" value="10" min="1" max="1000" autocomplete="off"></div>
+          <button class="btn" type="button" id="fs-init">Start sale</button>
+          <button class="btn btn--primary" type="button" id="fs-buy"><svg class="icon" aria-hidden="true"><use href="#i-shopping-cart"/></svg>Buy 1</button>
+        </div>
+        <div class="form-row" style="margin-top:12px">
+          <div class="field"><label for="fs-buyers">Concurrent buyers</label><input id="fs-buyers" class="input" type="number" inputmode="numeric" value="50" min="1" max="200" autocomplete="off"></div>
+          <button class="btn" type="button" id="fs-stress"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Send them all at once</button>
+        </div>
+        <div id="fs-result" hidden style="margin-top:16px">
+          <dl class="stats">
+            <div class="stat"><dt>Bought</dt><dd class="big" id="fs-ok">0</dd></div>
+            <div class="stat"><dt>Turned away</dt><dd class="big" id="fs-fail">0</dd></div>
+            <div class="stat"><dt>Took</dt><dd class="big" id="fs-dur">—</dd></div>
+          </dl>
+          <div class="buyers" id="fs-buyer-grid" aria-hidden="true"></div>
         </div>
       </div>
-      <!-- Table -->
-      <div class="card overflow-hidden p-0">
-        <table class="w-full text-sm">
-          <thead>
-            <tr class="border-b border-gray-800 bg-gray-900">
-              <th class="px-4 py-3 text-left text-xs text-gray-500 font-medium w-12">#</th>
-              <th class="px-4 py-3 text-left text-xs text-gray-500 font-medium">Player</th>
-              <th class="px-4 py-3 text-right text-xs text-gray-500 font-medium">Score</th>
-            </tr>
-          </thead>
-          <tbody id="lb-table-body">
-            <tr><td colspan="3" class="px-4 py-8 text-center text-gray-600 text-xs">No data — seed players or submit a score</td></tr>
-          </tbody>
+
+      <div class="card">
+        <div class="card-head"><h3>Purchase log</h3><button class="btn btn--quiet btn--sm" type="button" data-clear="fs-log">Clear</button></div>
+        <ol class="log" id="fs-log" aria-live="polite" data-empty="Purchases show up here."></ol>
+      </div>
+    </div>
+    <aside class="panel-aside">
+      <div class="card code-card" data-script-card="flash-sale" data-file="buy.lua">
+        <div class="code-why"><strong>Why Lua:</strong> in Go, <code>GET</code>, compare, <code>DECRBY</code> is three steps, and every goroutine that reads 1 goes on to decrement. Inside the script nothing can run between the check and the decrement.</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ═══════════ WALLET ═══════════ -->
+<section class="panel" id="panel-wallet" role="tabpanel" aria-labelledby="tab-wallet" hidden>
+  <div class="panel-grid">
+    <div class="panel-main">
+      <div class="panel-intro">
+        <h2>Wallet transfer</h2>
+        <p>
+          Six transfers of ₹80 leave a wallet holding ₹100 at the same time. Done as check, debit, credit from Go,
+          each transfer sees ₹100 and the wallet goes deep into overdraft. The Lua script checks, debits, credits
+          and logs as one unit, so only one transfer succeeds.
+        </p>
+      </div>
+
+      <div class="card race" data-race="wallet" data-script="wallet"
+           data-label-naive="GET, DECRBY, INCRBY from Go" data-label-lua="transfer.lua"
+           data-clients="6" data-clients-label="Transfers" data-clients-max="20"></div>
+
+      <div class="card">
+        <div class="card-head"><div><h3>Try it yourself</h3><p>Shared wallets, real balances in Redis.</p></div></div>
+        <div class="wallets">
+          <div class="wallet">
+            <div style="font-size:13px;color:var(--ink-3)">Wallet A</div>
+            <div class="wallet-bal">₹<span id="wallet-A">0</span></div>
+            <div class="btn-row"><label class="sr-only" for="topup-A">Top-up amount for wallet A</label><input id="topup-A" class="input" type="number" inputmode="numeric" value="500" min="1" autocomplete="off"><button class="btn btn--sm" type="button" data-topup="A">Add funds</button></div>
+          </div>
+          <div class="wallet">
+            <div style="font-size:13px;color:var(--ink-3)">Wallet B</div>
+            <div class="wallet-bal">₹<span id="wallet-B">0</span></div>
+            <div class="btn-row"><label class="sr-only" for="topup-B">Top-up amount for wallet B</label><input id="topup-B" class="input" type="number" inputmode="numeric" value="500" min="1" autocomplete="off"><button class="btn btn--sm" type="button" data-topup="B">Add funds</button></div>
+          </div>
+        </div>
+        <div class="form-row" style="margin-top:16px">
+          <div class="field"><label for="w-from">From</label><select id="w-from" class="select"><option value="A">Wallet A</option><option value="B">Wallet B</option></select></div>
+          <div class="field"><label for="w-to">To</label><select id="w-to" class="select"><option value="B">Wallet B</option><option value="A">Wallet A</option></select></div>
+          <div class="field"><label for="w-amount">Amount (₹)</label><input id="w-amount" class="input" type="number" inputmode="numeric" value="100" min="1" autocomplete="off"></div>
+          <button class="btn btn--primary" type="button" id="w-send"><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>Transfer</button>
+        </div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn--quiet" type="button" id="w-overdraft">Try to send ₹99,999</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h3>Transactions</h3><button class="btn btn--quiet btn--sm" type="button" data-clear="wallet-log">Clear</button></div>
+        <ol class="log" id="wallet-log" aria-live="polite" data-empty="Top-ups and transfers show up here."></ol>
+      </div>
+    </div>
+    <aside class="panel-aside">
+      <div class="card code-card" data-script-card="wallet" data-file="transfer.lua">
+        <div class="code-why"><strong>Why Lua:</strong> the balance check, debit, credit and log entry happen as one unit. No concurrent transfer can slip in after the check, and a crash can't leave money debited but never credited.</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ═══════════ LEADERBOARD ═══════════ -->
+<section class="panel" id="panel-leaderboard" role="tabpanel" aria-labelledby="tab-leaderboard" hidden>
+  <div class="panel-grid">
+    <div class="panel-main">
+      <div class="panel-intro">
+        <h2>Leaderboard</h2>
+        <p>
+          Updating a score and then asking for the rank and neighbors takes several calls, and other score updates
+          can land between them, so the rank you show may not match the scores beside it. The script updates and
+          reads in one step, then the server streams the new top 10 to every open page.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><h3>Submit a score</h3><p>Everyone viewing the page sees the same board.</p></div>
+          <span class="live" id="sse" data-state="idle"><span class="dot" aria-hidden="true"></span><span data-role="label">Connecting…</span></span>
+        </div>
+        <form class="form-row" id="lb-form">
+          <div class="field"><label for="lb-player">Player name</label><input id="lb-player" class="input" name="player" type="text" maxlength="24" placeholder="e.g. ada…" autocomplete="off" spellcheck="false" required></div>
+          <div class="field"><label for="lb-score">Score</label><input id="lb-score" class="input" name="score" type="number" inputmode="numeric" placeholder="e.g. 4200…" autocomplete="off" required></div>
+          <button class="btn btn--primary" type="submit">Submit score</button>
+        </form>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn" type="button" id="lb-seed">Add 20 sample players</button>
+          <button class="btn btn--quiet" type="button" id="lb-reset"><svg class="icon" aria-hidden="true"><use href="#i-trash-2"/></svg>Clear board</button>
+        </div>
+      </div>
+
+      <div class="rank-card" id="lb-rank" hidden aria-live="polite">
+        <div>
+          <div style="font-size:13px;color:var(--ink-2)">Rank of <b id="lb-you"></b></div>
+          <div class="rank-big">#<span id="lb-my-rank"></span></div>
+          <div style="font-size:13px;color:var(--ink-2)">of <span id="lb-total"></span> players, score <span id="lb-my-score" class="num"></span></div>
+        </div>
+        <div class="rank-nb">
+          <div>Above: <span id="lb-above">—</span></div>
+          <div>Below: <span id="lb-below">—</span></div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col" class="r">Score</th></tr></thead>
+          <tbody id="lb-body"><tr><td colspan="3" class="empty">No scores yet. Submit one or add sample players.</td></tr></tbody>
         </table>
       </div>
     </div>
-    <div class="lua-panel">
-      <div class="lua-header">Lua Script <span class="text-gray-500 font-normal">— score + snapshot</span></div>
-      <pre class="lua-code">-- KEYS[1] : leaderboard sorted set
--- ARGV    : player, score, topN, range
-
-redis.call('ZADD', KEYS[1],
-  tonumber(ARGV[2]), ARGV[1])
-
-<span class="lua-comment">-- Rank is now consistent with
--- the ZADD above — same snapshot</span>
-local rank = redis.call(
-  'ZREVRANK', KEYS[1], ARGV[1])
-
-local topList = redis.call(
-  'ZREVRANGE', KEYS[1],
-  0, ARGV[3]-1, 'WITHSCORES')
-
-local nb = redis.call('ZREVRANGE',
-  KEYS[1],
-  math.max(0, rank-ARGV[4]),
-  rank + ARGV[4], 'WITHSCORES')
-
-local total = redis.call(
-  'ZCARD', KEYS[1])
-
-return {rank+1, score, total,
-        topList, nb}</pre>
-      <div class="lua-why">
-        <span class="text-redis font-semibold">Why Lua?</span> Between two separate <code class="code">ZREVRANK</code> calls another write could shift ranks. Lua freezes the view: score update + rank + neighbors are all read from the same consistent snapshot.
+    <aside class="panel-aside">
+      <div class="card code-card" data-script-card="leaderboard" data-file="score.lua">
+        <div class="code-why"><strong>Why Lua:</strong> <code>ZADD</code>, <code>ZREVRANK</code> and two <code>ZREVRANGE</code> calls run against the same state, so the rank, the top list and the neighbors always agree with each other.</div>
       </div>
-    </div>
-  </div>
-</section>
-
-<!-- ═══════════════ FLASH SALE ═══════════════ -->
-<section id="panel-flashsale" class="tab-panel hidden">
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 space-y-4">
-      <div class="card">
-        <h2 class="section-title">⚡ Flash Sale — Oversell Prevention</h2>
-        <p class="text-sm text-gray-400 mb-4">
-          Lua atomically checks stock then decrements. Fire 50 concurrent buyers
-          against stock=10 — <strong class="text-white">exactly 10 succeed</strong>, no overselling, no mutex in Go.
-        </p>
-        <!-- Init -->
-        <div class="flex gap-3 mb-5 flex-wrap">
-          <input id="fs-stock-input" type="number" value="10" min="1" class="input w-24" placeholder="Stock" />
-          <button onclick="FS.init()" class="btn-primary">Init Sale</button>
-          <button onclick="FS.fetchStock()" class="btn-ghost text-xs">Refresh Stock</button>
-        </div>
-        <!-- Stock counter -->
-        <div class="flex items-end gap-6 mb-4">
-          <div>
-            <div class="text-xs text-gray-500 mb-1">Units remaining</div>
-            <div id="fs-stock-num" class="text-6xl font-bold tabular-nums stock-num transition-all duration-300">—</div>
-          </div>
-          <div class="flex-1 pb-2">
-            <div class="w-full bg-gray-800 rounded-full h-4 overflow-hidden">
-              <div id="fs-bar" class="h-4 rounded-full transition-all duration-500 bg-emerald-500" style="width:0%"></div>
-            </div>
-          </div>
-        </div>
-        <!-- Buttons -->
-        <div class="flex gap-3 flex-wrap">
-          <button onclick="FS.buyOne()" class="btn-primary flex-1">🛒 Buy 1</button>
-          <div class="flex gap-2 flex-1">
-            <input id="fs-buyers" type="number" value="50" min="1" max="200" class="input w-20 text-sm" placeholder="n" />
-            <button onclick="FS.stress()" class="btn-secondary flex-1 text-sm">⚡ Simulate Concurrent Buyers</button>
-          </div>
-        </div>
-        <!-- Stats -->
-        <div id="fs-stats" class="hidden mt-4 grid grid-cols-3 gap-3">
-          <div class="stat-card text-emerald-400">
-            <div class="text-2xl font-bold" id="fs-succeeded">0</div>
-            <div class="text-xs text-gray-500 mt-0.5">Succeeded</div>
-          </div>
-          <div class="stat-card text-red-400">
-            <div class="text-2xl font-bold" id="fs-failed">0</div>
-            <div class="text-xs text-gray-500 mt-0.5">Rejected</div>
-          </div>
-          <div class="stat-card text-gray-400">
-            <div class="text-sm font-semibold" id="fs-duration">–</div>
-            <div class="text-xs text-gray-500 mt-0.5">Duration</div>
-          </div>
-        </div>
-      </div>
-      <div class="card">
-        <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-widest mb-3">Purchase Log</h3>
-        <div id="fs-log" class="log-area"></div>
-      </div>
-    </div>
-    <div class="lua-panel">
-      <div class="lua-header">Lua Script <span class="text-gray-500 font-normal">— atomic guard</span></div>
-      <pre class="lua-code">-- KEYS[1] : stock counter
--- ARGV[1] : quantity
-
-local qty   = tonumber(ARGV[1])
-local stock = redis.call('GET', KEYS[1])
-
-if stock == false then
-  return {-2, 0} <span class="lua-comment">-- not init</span>
-end
-
-stock = tonumber(stock)
-
-<span class="lua-comment">-- The guard: check AND decrement
--- happen atomically. 1000 concurrent
--- goroutines cannot all pass this if.</span>
-if stock < qty then
-  return {-1, stock} <span class="lua-comment">-- no stock</span>
-end
-
-local rem = tonumber(
-  redis.call('DECRBY', KEYS[1], qty))
-
-return {rem, rem}</pre>
-      <div class="lua-why">
-        <span class="text-redis font-semibold">Why Lua?</span> <code class="code">GET → if → DECRBY</code> in Go has a race: 1000 goroutines all read stock=1 and all decrement. Lua collapses check+decrement into one uninterruptible step.
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ═══════════════ WALLET ═══════════════ -->
-<section id="panel-wallet" class="tab-panel hidden">
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    <div class="lg:col-span-2 space-y-4">
-      <div class="card">
-        <h2 class="section-title">💡 Atomic Wallet Transfer</h2>
-        <p class="text-sm text-gray-400 mb-4">
-          <code class="code">DECRBY A → INCRBY B</code> are two Redis commands. A crash between them
-          leaves ghost balances. Lua guarantees both execute or neither does.
-        </p>
-        <!-- Wallets -->
-        <div class="grid grid-cols-2 gap-4 mb-5">
-          <div class="wallet-card border-blue-500/30">
-            <div class="text-xs text-blue-400 font-semibold mb-1">Wallet A</div>
-            <div class="text-3xl font-bold tabular-nums mb-3">₹<span id="wallet-a-bal">0</span></div>
-            <div class="flex gap-2">
-              <input id="wa-topup" type="number" value="500" class="input text-sm flex-1 w-0" placeholder="Amount" />
-              <button onclick="Wallet.topup('A')" class="btn-primary text-xs py-2 px-3">Top Up</button>
-            </div>
-          </div>
-          <div class="wallet-card border-purple-500/30">
-            <div class="text-xs text-purple-400 font-semibold mb-1">Wallet B</div>
-            <div class="text-3xl font-bold tabular-nums mb-3">₹<span id="wallet-b-bal">0</span></div>
-            <div class="flex gap-2">
-              <input id="wb-topup" type="number" value="500" class="input text-sm flex-1 w-0" placeholder="Amount" />
-              <button onclick="Wallet.topup('B')" class="btn-primary text-xs py-2 px-3">Top Up</button>
-            </div>
-          </div>
-        </div>
-        <!-- Transfer -->
-        <div class="border border-gray-800 rounded-xl p-4 space-y-3">
-          <div class="text-sm font-medium text-gray-300">Transfer</div>
-          <div class="flex gap-3 items-center flex-wrap">
-            <select id="w-from" class="input text-sm flex-1 min-w-[80px]">
-              <option value="A">Wallet A</option>
-              <option value="B">Wallet B</option>
-            </select>
-            <span class="text-gray-500">→</span>
-            <select id="w-to" class="input text-sm flex-1 min-w-[80px]">
-              <option value="B">Wallet B</option>
-              <option value="A">Wallet A</option>
-            </select>
-            <input id="w-amount" type="number" value="100" class="input text-sm w-28" placeholder="Amount" />
-            <button onclick="Wallet.transfer()" class="btn-primary text-sm">Transfer</button>
-          </div>
-          <button onclick="Wallet.overdraft()" class="btn-ghost text-xs w-full py-2">
-            💥 Try Overdraft (transfer ₹99999)
-          </button>
-        </div>
-      </div>
-      <!-- Transaction history -->
-      <div class="card">
-        <h3 class="text-xs font-semibold text-gray-400 uppercase tracking-widest mb-3">Transaction History</h3>
-        <div id="wallet-log" class="log-area"></div>
-      </div>
-    </div>
-    <div class="lua-panel">
-      <div class="lua-header">Lua Script <span class="text-gray-500 font-normal">— atomic transfer</span></div>
-      <pre class="lua-code">-- KEYS[1] sender  KEYS[2] receiver
--- KEYS[3] txn log
--- ARGV[1] amount  ARGV[2] txn_id
-
-local from_bal = tonumber(
-  redis.call('GET', KEYS[1]) or '0')
-
-<span class="lua-comment">-- Guard: reject if insufficient</span>
-if from_bal < tonumber(ARGV[1]) then
-  return {-1, from_bal, 0}
-end
-
-<span class="lua-comment">-- Atomic debit + credit</span>
-local new_from = tonumber(
-  redis.call('DECRBY', KEYS[1], ARGV[1]))
-local new_to = tonumber(
-  redis.call('INCRBY', KEYS[2], ARGV[1]))
-
-<span class="lua-comment">-- Append to transaction log</span>
-redis.call('LPUSH', KEYS[3],
-  ARGV[2]..'|'..ARGV[1]..'|'
-  ..new_from..'|'..new_to)
-redis.call('LTRIM', KEYS[3], 0, 49)
-
-return {1, new_from, new_to}</pre>
-      <div class="lua-why">
-        <span class="text-redis font-semibold">Why Lua?</span> A crash after <code class="code">DECRBY</code> but before <code class="code">INCRBY</code> destroys money. Lua's atomicity guarantees the transfer is all-or-nothing, plus the log write is included in the same atomic unit.
-      </div>
-    </div>
+    </aside>
   </div>
 </section>
 
 </main>
 
-<script src="/app.js"></script>
+<footer class="site-footer">
+  <div class="wrap">
+    <span>Built with Go, Redis and Lua. Shared demo state resets when the server restarts.</span>
+    <a href="https://github.com/arinjaysharma/redislua-showcase" target="_blank" rel="noopener">View the source on GitHub</a>
+  </div>
+</footer>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script src="/app.js" defer></script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-﻿# RedisLua Showcase 🚀
+# RedisLua Showcase 🚀
 
 # Demo Link 
 
@@ -22,11 +22,26 @@ https://anorakobservabilitystack.grafana.net/public-dashboards/41cc2d20dad04754a
 
 ---
 
+## 🏁 Race mode: with and without Lua
+
+Every demo (except the leaderboard) has a **Run the race** panel. It runs the same scenario on the server twice, once as plain commands from Go and once as the Lua script, against a fresh Redis key. It returns a per-client timeline of every Redis call:
+
+| Endpoint | Without Lua | With Lua |
+|---|---|---|
+| `POST /api/race/flashsale` | `GET` → `DECRBY`: 20 buyers, 5 units → oversold | exactly 5 sold |
+| `POST /api/race/wallet` | `GET` → `DECRBY` → `INCRBY`: 6 × ₹80 on ₹100 → overdraft | 1 transfer succeeds |
+| `POST /api/race/ratelimit` | `GET` → `INCR`: 20 requests, limit 10 → all pass | exactly 10 pass |
+| `POST /api/race/lock` | stale worker runs `DEL` → two holders | token check refuses the release |
+
+Body: `{"mode": "naive" | "lua", "clients": 20}`. The scripts the UI shows come from `GET /api/scripts/{name}`, so they always match what runs.
+
+---
+
 ## 🛠️ Tech Stack
 
 - **Backend:** Go 1.22 (`go-chi/chi/v5`, `redis/go-redis/v9`)
 - **Database:** Redis 7 (Alpine)
-- **Frontend:** HTML5, Vanilla JavaScript (ES6+), Tailwind CSS (CDN), Server-Sent Events (SSE)
+- **Frontend:** HTML, vanilla JavaScript, hand-written CSS (no build step, no CDN), Lucide icons, IBM Plex, Server-Sent Events (SSE)
 - **Containerization:** Docker & Docker Compose (Multi-stage build)
 
 ---

@@ -123,6 +123,9 @@ func (s *Service) StressHandler() http.HandlerFunc {
 		if req.Buyers <= 0 {
 			req.Buyers = 50
 		}
+		if req.Buyers > 200 {
+			req.Buyers = 200
+		}
 		if req.Stock > 0 {
 			s.rdb.Set(r.Context(), stockKey, req.Stock, 0)
 		}
