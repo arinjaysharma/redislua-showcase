@@ -1,10 +1,13 @@
 ﻿package leaderboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
+
+	"github.com/arinj/redislua-showcase/internal/telemetry"
 )
 
 type Hub struct {
@@ -42,6 +45,7 @@ func (h *Hub) Broadcast(data interface{}) {
 		select {
 		case ch <- b:
 		default:
+			telemetry.SSEDropped(context.Background())
 		}
 	}
 }
@@ -60,6 +64,8 @@ func (h *Hub) StreamHandler() http.HandlerFunc {
 
 		ch := h.subscribe()
 		defer h.unsubscribe(ch)
+		telemetry.SSEClientConnected(r.Context())
+		defer telemetry.SSEClientDisconnected(context.Background())
 
 		fmt.Fprintf(w, ": connected\n\n")
 		flusher.Flush()

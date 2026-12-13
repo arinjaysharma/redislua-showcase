@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/arinj/redislua-showcase/internal/telemetry"
 )
 
 //go:embed script.lua
@@ -50,14 +52,18 @@ func (s *Service) InitHandler() http.HandlerFunc {
 func doBuy(ctx context.Context, rdb *redis.Client, userID string, qty int64) (*PurchaseResult, error) {
 	raw, err := script.Run(ctx, rdb, []string{stockKey}, qty).Int64Slice()
 	if err != nil {
+		telemetry.FlashSalePurchase(ctx, "error")
 		return nil, err
 	}
 	switch raw[0] {
 	case -2:
+		telemetry.FlashSalePurchase(ctx, "not_initialized")
 		return &PurchaseResult{UserID: userID, Success: false, Message: "Sale not initialized"}, nil
 	case -1:
+		telemetry.FlashSalePurchase(ctx, "sold_out")
 		return &PurchaseResult{UserID: userID, Success: false, Remaining: raw[1], Message: "Out of stock"}, nil
 	default:
+		telemetry.FlashSalePurchase(ctx, "sold")
 		return &PurchaseResult{
 			UserID: userID, Success: true, Remaining: raw[0],
 			Message: fmt.Sprintf("Success! %d remaining", raw[0]),

@@ -15,6 +15,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/arinj/redislua-showcase/internal/telemetry"
+
 	"github.com/arinj/redislua-showcase/internal/flashsale"
 	"github.com/arinj/redislua-showcase/internal/lock"
 	"github.com/arinj/redislua-showcase/internal/ratelimit"
@@ -152,6 +154,7 @@ func (s *Service) Handler(demo string) http.HandlerFunc {
 			return
 		}
 		res.Demo, res.Mode = demo, req.Mode
+		telemetry.RaceRun(r.Context(), demo, req.Mode, res.Verdict.Held)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(res)
 	}

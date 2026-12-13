@@ -37,6 +37,26 @@ Body: `{"mode": "naive" | "lua", "clients": 20}`. The scripts the UI shows come 
 
 ---
 
+## 📈 Observability
+
+The app exports OpenTelemetry metrics at `/metrics` (Prometheus format) and, when the Grafana Cloud env vars are set, pushes them over OTLP.
+
+| Area | Metrics |
+|---|---|
+| HTTP | `http_server_duration_milliseconds` (with `http_route`, method, status), `http_server_active_requests` |
+| Redis | `redis_client_duration_milliseconds` by command and Lua script, `redis_pool_connections{state}`, `redis_pool_max`, `redis_pool_timeouts_total`, `redis_pool_misses_total` |
+| Runtime | `process_runtime_go_*` (goroutines, heap, GC), `process_cpu_time_seconds_total`, `process_cpu_limit`, `container_cpu_throttled_*`, `process_memory_rss_bytes`, `runtime_go_gomaxprocs` |
+| Demos | `ratelimit_decisions_total`, `race_runs_total{invariant_held}`, `flashsale_purchases_total`, `leaderboard_sse_clients`, `benchmark_*` |
+
+Run Prometheus and Grafana locally with the provisioned dashboard:
+
+```bash
+docker compose --profile observability up -d
+# Grafana: http://localhost:3001   Prometheus: http://localhost:9090
+```
+
+To use the same dashboard in Grafana Cloud, import `observability/grafana/dashboards/redislua.json` and pick your Prometheus data source.
+
 ## 🛠️ Tech Stack
 
 - **Backend:** Go 1.22 (`go-chi/chi/v5`, `redis/go-redis/v9`)

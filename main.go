@@ -16,7 +16,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/arinj/redislua-showcase/internal/flashsale"
 	"github.com/arinj/redislua-showcase/internal/leaderboard"
@@ -68,16 +67,26 @@ func main() {
 
 	client := rdb.New()
 
+	// Every Lua script the app loads, by name. Served at /api/scripts/{name}
+	// and used to label EVALSHA calls in the Redis latency metrics.
+	scripts := map[string]string{
+		"sliding-window": ratelimit.SlidingWindowSource,
+		"token-bucket":   ratelimit.TokenBucketSource,
+		"lock-release":   lock.Source,
+		"leaderboard":    leaderboard.Source,
+		"flash-sale":     flashsale.Source,
+		"wallet":         wallet.Source,
+	}
+	if err := telemetry.InstrumentRedis(client, scripts); err != nil {
+		log.Printf("[telemetry] Warning: Redis metrics disabled: %v", err)
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware)
-	// OTel HTTP middleware: records http.server.request.duration, http.server.active_requests
-	r.Use(func(next http.Handler) http.Handler {
-		return otelhttp.NewHandler(next, "redislua-showcase",
-			otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
-		)
-	})
+	// OTel HTTP metrics and traces, labelled with the chi route pattern
+	r.Use(telemetry.HTTPMiddleware)
 
 	// Rate Limiter
 	r.Get("/api/ping", ratelimit.PingHandler(client))
@@ -124,14 +133,6 @@ func main() {
 	}
 
 	// The exact Lua source each demo runs, so the UI never shows a stale copy
-	scripts := map[string]string{
-		"sliding-window": ratelimit.SlidingWindowSource,
-		"token-bucket":   ratelimit.TokenBucketSource,
-		"lock-release":   lock.Source,
-		"leaderboard":    leaderboard.Source,
-		"flash-sale":     flashsale.Source,
-		"wallet":         wallet.Source,
-	}
 	r.Get("/api/scripts/{name}", func(w http.ResponseWriter, req *http.Request) {
 		src, ok := scripts[chi.URLParam(req, "name")]
 		if !ok {
@@ -145,7 +146,6 @@ func main() {
 
 	// ---- Metrics (registered with a real handler) ----
 	r.Method(http.MethodGet, "/metrics", telemetry.Handler())
-
 
 	// Frontend (embedded)
 	webContent, err := fs.Sub(webFS, "web")

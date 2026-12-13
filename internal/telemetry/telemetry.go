@@ -92,8 +92,12 @@ func Init(ctx context.Context, serviceName string) (ShutdownFunc, error) {
 		mp := metric.NewMeterProvider(
 			metric.WithResource(res),
 			metric.WithReader(promExp),
+			metric.WithView(views()...),
 		)
 		otel.SetMeterProvider(mp)
+		if err := startProcessMetrics(); err != nil {
+			log.Printf("[telemetry] runtime metrics disabled: %v", err)
+		}
 		return func(shutdownCtx context.Context) error {
 			return mp.Shutdown(shutdownCtx)
 		}, nil
@@ -132,8 +136,12 @@ func Init(ctx context.Context, serviceName string) (ShutdownFunc, error) {
 		metric.WithResource(res),
 		metric.WithReader(metric.NewPeriodicReader(metricExp, metric.WithInterval(15*time.Second))),
 		metric.WithReader(promExp),
+		metric.WithView(views()...),
 	)
 	otel.SetMeterProvider(mp)
+	if err := startProcessMetrics(); err != nil {
+		log.Printf("[telemetry] runtime metrics disabled: %v", err)
+	}
 
 	// ── Traces ─────────────────────────────────────────────────────────────────
 	traceOpts := []otlptracehttp.Option{
@@ -168,4 +176,23 @@ func Init(ctx context.Context, serviceName string) (ShutdownFunc, error) {
 		}
 		return nil
 	}, nil
+}
+
+// views sets histogram buckets that suit what each one measures. The SDK
+// default tops out at 10 s, which would put every benchmark request (up to a
+// minute or more) in the overflow bucket, and starts at 5 ms, far too coarse
+// for Redis calls that take well under a millisecond locally.
+func views() []metric.View {
+	bucket := func(name string, bounds ...float64) metric.View {
+		return metric.NewView(
+			metric.Instrument{Name: name},
+			metric.Stream{Aggregation: metric.AggregationExplicitBucketHistogram{Boundaries: bounds}},
+		)
+	}
+	return []metric.View{
+		bucket("http.server.duration", 1, 2.5, 5, 10, 25, 50, 75, 100, 150, 250, 500, 750, 1000, 2500, 5000, 10000, 30000, 60000, 120000),
+		bucket("redis.client.duration", 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 75, 100, 150, 250, 500, 1000, 2500),
+		bucket("benchmark.call.duration", 0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 75, 100, 150, 250, 500, 1000, 2500),
+		bucket("benchmark.throughput", 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000),
+	}
 }

@@ -10,12 +10,15 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/arinj/redislua-showcase/internal/telemetry"
 )
 
 //go:embed script.lua
@@ -121,6 +124,8 @@ func PingHandler(rdb *redis.Client) http.HandlerFunc {
 		if resetIn < 0 {
 			resetIn = 0
 		}
+
+		telemetry.RateLimitDecision(r.Context(), "sliding_window", allowed)
 
 		ttl, _ := rdb.PTTL(r.Context(), key).Result()
 		ttlMs := ttl.Milliseconds()
@@ -263,6 +268,8 @@ func TokenBucketPingHandler(rdb *redis.Client) http.HandlerFunc {
 			}
 		}
 
+		telemetry.RateLimitDecision(r.Context(), "token_bucket", allowed)
+
 		ttl, _ := rdb.PTTL(r.Context(), key).Result()
 		ttlMs := ttl.Milliseconds()
 		if ttlMs < 0 {
@@ -381,14 +388,22 @@ type BenchmarkRequest struct {
 }
 
 type BenchmarkResponse struct {
-	TotalRequests int    `json:"total_requests"`
-	Allowed       int64  `json:"allowed"`
-	Denied        int64  `json:"denied"`
-	Errors        int64  `json:"errors"`
-	DurationMs    int64  `json:"duration_ms"`
-	RPS           int64  `json:"rps"`
-	Algorithm     string `json:"algorithm"`
-	Message       string `json:"message"`
+	TotalRequests int   `json:"total_requests"`
+	Allowed       int64 `json:"allowed"`
+	Denied        int64 `json:"denied"`
+	Errors        int64 `json:"errors"`
+	DurationMs    int64 `json:"duration_ms"`
+	RPS           int64 `json:"rps"`
+	// Per-call latency, including time spent waiting for a pooled connection
+	P50Ms    float64 `json:"p50_ms"`
+	P95Ms    float64 `json:"p95_ms"`
+	P99Ms    float64 `json:"p99_ms"`
+	Workers  int     `json:"workers"`
+	PoolSize int     `json:"pool_size"`
+	// Burst + refill rate × time: how many calls a correct bucket lets through
+	ExpectedAllowed int64  `json:"expected_allowed"`
+	Algorithm       string `json:"algorithm"`
+	Message         string `json:"message"`
 }
 
 func BenchmarkHandler(rdb *redis.Client) http.HandlerFunc {
@@ -434,19 +449,25 @@ func BenchmarkHandler(rdb *redis.Client) http.HandlerFunc {
 		start := time.Now()
 		var wg sync.WaitGroup
 
+		// Burst capacity is 20% of the refill rate, at least 1000
+		capacity := req.RateLimit / 5
+		if capacity < 1000 {
+			capacity = 1000
+		}
+		latencies := make([][]float64, req.Workers)
+
 		for wIdx := 0; wIdx < req.Workers; wIdx++ {
 			wg.Add(1)
-			go func() {
+			go func(wIdx int) {
 				defer wg.Done()
 				for range jobs {
-					nowUs := time.Now().UnixMicro()
-					// burst capacity is 10% of rate limit or min 1000 to trigger rate limiting under high concurrency
-					capacity := req.RateLimit / 5
-					if capacity < 1000 {
-						capacity = 1000
-					}
+					callStart := time.Now()
+					nowUs := callStart.UnixMicro()
 					res, err := tokenBucketScript.Run(ctx, rdb, []string{benchKey},
 						req.RateLimit, capacity, nowUs, 1).Slice()
+					ms := float64(time.Since(callStart).Microseconds()) / 1000
+					latencies[wIdx] = append(latencies[wIdx], ms)
+					telemetry.BenchmarkCall(ctx, ms)
 					if err != nil {
 						atomic.AddInt64(&errorCount, 1)
 						continue
@@ -459,7 +480,7 @@ func BenchmarkHandler(rdb *redis.Client) http.HandlerFunc {
 						}
 					}
 				}
-			}()
+			}(wIdx)
 		}
 
 		wg.Wait()
@@ -469,17 +490,47 @@ func BenchmarkHandler(rdb *redis.Client) http.HandlerFunc {
 			durationMs = 1
 		}
 		rps := int64(float64(req.TotalRequests) / duration.Seconds())
+		telemetry.BenchmarkRun(ctx, req.Workers, float64(req.TotalRequests)/duration.Seconds())
+
+		all := make([]float64, 0, req.TotalRequests)
+		for _, l := range latencies {
+			all = append(all, l...)
+		}
+		sort.Float64s(all)
+
+		expected := int64(capacity) + int64(float64(req.RateLimit)*duration.Seconds())
+		if expected > int64(req.TotalRequests) {
+			expected = int64(req.TotalRequests)
+		}
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(BenchmarkResponse{
-			TotalRequests: req.TotalRequests,
-			Allowed:       allowedCount,
-			Denied:        deniedCount,
-			Errors:        errorCount,
-			DurationMs:    durationMs,
-			RPS:           rps,
-			Algorithm:     "O(1) Token Bucket (Lua in Redis)",
-			Message:       fmt.Sprintf("Processed %d operations in %v (Achieved: %d ops/sec)", req.TotalRequests, duration.Round(time.Millisecond), rps),
+			TotalRequests:   req.TotalRequests,
+			Allowed:         allowedCount,
+			Denied:          deniedCount,
+			Errors:          errorCount,
+			DurationMs:      durationMs,
+			RPS:             rps,
+			P50Ms:           percentile(all, 0.50),
+			P95Ms:           percentile(all, 0.95),
+			P99Ms:           percentile(all, 0.99),
+			Workers:         req.Workers,
+			PoolSize:        rdb.Options().PoolSize,
+			ExpectedAllowed: expected,
+			Algorithm:       "O(1) Token Bucket (Lua in Redis)",
+			Message:         fmt.Sprintf("Processed %d operations in %v (Achieved: %d ops/sec)", req.TotalRequests, duration.Round(time.Millisecond), rps),
 		})
 	}
+}
+
+// percentile returns the nearest-rank percentile of sorted values, rounded to 0.01 ms.
+func percentile(sorted []float64, p float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	i := int(math.Ceil(p*float64(len(sorted)))) - 1
+	if i < 0 {
+		i = 0
+	}
+	return math.Round(sorted[i]*100) / 100
 }
